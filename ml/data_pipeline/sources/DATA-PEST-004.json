@@ -7,7 +7,7 @@
   "version_or_revision": "1 (page lists one version; immutable binary revision NOT verified)",
   "license": "CC BY 4.0 (publisher displayed; provenance audit pending)",
   "license_checked_at": "2026-11-27",
-  "status": "DISCOVERED_DOWNLOAD_PENDING",
+  "status": "REVIEW_REQUIRED",
   "retrieval": {
     "requires_login_or_key": "TO_VERIFY",
     "workspace": "strawberry-segmentation",
