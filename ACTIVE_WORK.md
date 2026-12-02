@@ -1,3 +1,12 @@
+## N-A 통합·보존 checkpoint — 2026-12-02
+
+- 단일writer N-A, 실제 Cloud canonical `/workspace/Nongtori_Project`. 정책 Tori_Common_Project@df0331220f6eae2b802bed612ec306ac20893c1a 승인main/§26–32·Blueprint·MigrationMap 읽기참조. Windows canonical 미연결/LOCAL_SYNC_PENDING.
+- 원격 main `b00116ae693eb03bd666d09dc6141bfa6d0a6854`, #114~116 각HEAD/merge/main조상 및GitHub Merged 확인. #1094f14c59/#113e87b0f7/#111f7085db Draft·미통합범위보존. #114registry교정 재구현0. N-B 모델/열화상/RGB 연구·N-C 가격/공공API 기존결과보존, source데이터/가중치삭제0.
+- 기존root68미커밋파일은 `work@6edd1f7115b180b05586f875ce9c4cb0bd59f312`에 로컬전용보존,517파일원본byte동일. detached11파일 `5b33901…`,3파일 `dee9537…`에각commit/local-only preserve tag. 다른worktree/ignored/후보폴더삭제0. 보존은 main채택이나새기능검증과다름.
+- clean/ignored충돌0확인후 같은root 로컬main을origin/main에정상연결하고 사용자지정 `integration/harvest-log-move-v001` validation1개에서수확순수이동을분리. 구조commit `e71db07a56ba6ca3178f441ca3140df823d9f07b`: HarvestLog byte동일이동+FarmerDashboard import1줄. #109/113스택전체·사진idempotency·ML/가격변경0.
+- 같은제품tree Appworkflow86/86·type/lint/build exit0,actualregistryCLI18건0. 순차독립PRECHECK/최종ScopedGO. 실제브라우저/모바일/계정·운영D1/R2·GPU·학습NOT_RUN. GitHub필수체크/보호/승인미확인시mainmerge HOLD. Notion도구없어게시BLOCKED, 한국어일지는아래문서에게시대기.
+- 전체branch/PR/SHA·보존경로·검사명령·ASIS→TOBE·미해결/다음행동은 [통합감사·개발일지](docs/INTEGRATION_AUDIT_20261202_KO.md). 현재구조변경은LOCAL_COMMITTED,게시/PR/main통합상태는최종원격영수증으로구분. 파괴작업/운영배포/설치/비용증가0.
+
 ## 2026-11-24 pest catalog readiness and thermal-first policy alignment
 
 Status: **POLICY_DOCUMENTS_UPDATED / APP_AND_MODEL_RUNTIME_UNCHANGED**.
