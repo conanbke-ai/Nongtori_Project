@@ -26,7 +26,7 @@ class RevenueFixtureTests(unittest.TestCase):
             (harvest["runId"], harvest["farmId"], harvest["itemId"]),
             (job["harvest_run_id"], job["farm_id"], job["item_id"]),
         )
-        completed_at = datetime.fromisoformat(job["completed_at"])
+        completed_at = datetime.fromisoformat(job["completed_at"].removesuffix("Z") + "+00:00" if job["completed_at"].endswith("Z") else job["completed_at"])
         self.assertEqual(datetime.fromisoformat(harvest["completedAt"]), completed_at)
         self.assertLess(datetime.fromisoformat(harvest["startedAt"]), completed_at)
         self.assertEqual((result["jobId"], result["harvestRunId"]), (job["id"], job["harvest_run_id"]))
