@@ -52,6 +52,11 @@ from .training_snapshot import create_training_snapshot
 from .working_assets import materialize_working_assets, read_manifest, write_materialized_manifest, write_rollback_manifest
 
 DEFAULT_SOURCES = Path(__file__).with_name("sources")
+_ACCEPTED_DRYAD_IMAGE_JOIN_STATUSES = frozenset({
+    "JOIN_VERIFIED",
+    "PUBLISHED_SUBSET_VERIFIED",
+    "PUBLISHED_SUBSET_VERIFIED_WITH_VIEW_EXCEPTIONS",
+})
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -247,12 +252,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.skip_image_join:
                 return 0
 
-            accepted_join_statuses = {
-                "JOIN_VERIFIED",
-                "PUBLISHED_SUBSET_VERIFIED",
-                "PUBLISHED_SUBSET_VERIFIED_WITH_VIEW_EXCEPTIONS",
-            }
-            if payload["image_join"]["audit"]["status"] not in accepted_join_statuses:
+            if payload["image_join"]["audit"]["status"] not in _ACCEPTED_DRYAD_IMAGE_JOIN_STATUSES:
                 return 2
             if args.skip_candidate_manifest:
                 return 0
@@ -278,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             write_image_join_report(report, args.output)
             print(json.dumps(report, ensure_ascii=False, indent=2))
-            return 0 if report["audit"]["status"] == "JOIN_VERIFIED" else 2
+            return 0 if report["audit"]["status"] in _ACCEPTED_DRYAD_IMAGE_JOIN_STATUSES else 2
         except DryadAccessError as exc:
             print(json.dumps({"status": "IMAGE_JOIN_AUDIT_FAILED", "error": str(exc)}, ensure_ascii=False, indent=2))
             return 3
