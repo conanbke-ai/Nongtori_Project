@@ -1783,3 +1783,11 @@ normal one-command dryad-weight-audit
 - Non-trivial feature lifecycle: QA PRECHECK -> implementation -> Functional/Regression -> selected specialist QA -> Accessibility/Compatibility/Visual as applicable -> regression -> QA exit -> Acceptance.
 - User-facing flows keep mandatory Product Flow QA before implementation and completion.
 - Product runtime code unchanged by this ACK.
+
+## 2026-12-04 · 기존 작업 인계 및 통합 확인
+
+- **N-A-PHOTO-RECOVERY | DEFERRED_AFTER_ARCHITECTURE** · 담당 N-A(예찰·사진), 원본 PR 작성자 `conanbke-ai`. [#113](https://github.com/conanbke-ai/Nongtori_Project/pull/113), `refactor/scouting-boundaries-v001`, `e87b0f73553c109209cee144d71f5888f0a44ed1`. 사진 접수 경로 `app/api/pest-capture/route.ts`, `app/features/pests/application/pest-capture-service.ts`, `app/features/pests/infrastructure/pest-capture-repository.ts`, `app/features/pests/infrastructure/r2-pest-capture-storage.ts`의 저장·복구 계약이 대상이다. DB가 저장을 확정하고 응답만 유실될 때 참조가 남은 사진이 삭제될 수 있어 이 부분은 제외했다. 농가 기록에서 사진이 열리지 않을 수 있다.
+- **반영된 범위는 재개발하지 않음:** 예찰 저장소·영수증 포트 [#118](https://github.com/conanbke-ai/Nongtori_Project/pull/118) `eb0da988e5d08dfd8d996cf064eb6ae2cef9023c`, 수확 기록 UI 이동 [#117](https://github.com/conanbke-ai/Nongtori_Project/pull/117) `dd9e63295ad145364a9aeaf3af507bc3192aa0a0`는 `MAIN_INTEGRATED`.
+- **사진 검증·복구:** #113 원본 SHA의 [앱 CI](https://github.com/conanbke-ai/Nongtori_Project/actions/runs/45581956329)와 모의 검증 6건, 별도 응답 유실 결함 재현 1건이 근거다. 원본 PR과 브랜치의 SHA를 확인했다. 운영 D1/R2 및 새 구조 통합 검증은 `NOT_RUN`. 아키텍처 정리 후 확정된 main에서 재개한다. 권한 검사, 저장 확정 여부 재조회, 상태 불명 시 사진 보존 및 자동 재접수 금지, 재시도 후 중복 기록·사진 참조 손실 없음까지 확인해야 완료다.
+- **N-C-REVENUE-DISPLAY-LOCAL | MAIN_INTEGRATED** · 담당 N-C. [#120](https://github.com/conanbke-ai/Nongtori_Project/pull/120) `090ef648f60ad3fa98abc7fa6b11e3187a5e1aae`. 비용 미설정과 실제 0원을 화면에서 구분하고 유효한 예측 대상일만 표시한다. 검증 후보 `7e5de1e9106d38f8eac465d3d87eb71caac084e2`의 로컬 화면·대시보드 검사 13건과 [앱 CI](https://github.com/conanbke-ai/Nongtori_Project/actions/runs/47238887431)는 별도 범위다. 모델·데이터·운영 DB는 변경하지 않았다.
+- **NONGTORI-DRYAD-CLI-STATUS | MAIN_INTEGRATED** · [#119](https://github.com/conanbke-ai/Nongtori_Project/pull/119) `23525139d1de80f98a6c0b1b27bb97c299dd419f`. 단독·종합 감사의 정상 종료 기준만 일치시켰다. 원본 재다운로드·학습은 `NOT_RUN`. 로컬 작업본 동기화는 별도 확인 대상이다.
