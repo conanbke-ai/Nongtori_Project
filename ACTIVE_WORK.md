@@ -1791,3 +1791,11 @@ normal one-command dryad-weight-audit
 - **사진 검증·복구:** #113 원본 SHA의 [앱 CI](https://github.com/conanbke-ai/Nongtori_Project/actions/runs/45581956329)와 모의 검증 6건, 별도 응답 유실 결함 재현 1건이 근거다. 원본 PR과 브랜치의 SHA를 확인했다. 운영 D1/R2 및 새 구조 통합 검증은 `NOT_RUN`. 아키텍처 정리 후 확정된 main에서 재개한다. 권한 검사, 저장 확정 여부 재조회, 상태 불명 시 사진 보존 및 자동 재접수 금지, 재시도 후 중복 기록·사진 참조 손실 없음까지 확인해야 완료다.
 - **N-C-REVENUE-DISPLAY-LOCAL | MAIN_INTEGRATED** · 담당 N-C. [#120](https://github.com/conanbke-ai/Nongtori_Project/pull/120) `090ef648f60ad3fa98abc7fa6b11e3187a5e1aae`. 비용 미설정과 실제 0원을 화면에서 구분하고 유효한 예측 대상일만 표시한다. 검증 후보 `7e5de1e9106d38f8eac465d3d87eb71caac084e2`의 로컬 화면·대시보드 검사 13건과 [앱 CI](https://github.com/conanbke-ai/Nongtori_Project/actions/runs/47238887431)는 별도 범위다. 모델·데이터·운영 DB는 변경하지 않았다.
 - **NONGTORI-DRYAD-CLI-STATUS | MAIN_INTEGRATED** · [#119](https://github.com/conanbke-ai/Nongtori_Project/pull/119) `23525139d1de80f98a6c0b1b27bb97c299dd419f`. 단독·종합 감사의 정상 종료 기준만 일치시켰다. 원본 재다운로드·학습은 `NOT_RUN`. 로컬 작업본 동기화는 별도 확인 대상이다.
+
+### 2026-12-04 · Windows 작업대장 잔여 기록
+
+- **NONGTORI-BRANCH-DISPOSITION | PARTIAL** · N-A. 기준 main `eb9b8c0f5451f75d8d861983f263d8d9748cc0ea`. #113 사진 복구와 #111 진주 가격의 잔여 범위는 보류한다. 매출 화면과 Dryad CLI의 과거 로컬 전용 상태는 위 실제 병합 기록으로 대체한다.
+- **사진 복구 보존 근거:** #113 전체 Git 번들 `nongtori-pr113-e87b0f73-full.bundle`의 SHA-256 `1b1de47fa126425949d3bb89eaec103649944967d880d7379cb6dd0979fa7e48`을 대조했다. 동일 커밋·트리 독립 복원은 과거 로컬 검증 기록이며 이번에는 해시만 재확인했다. 재복원과 원본 데이터 검증은 `NOT_RUN`.
+- **검증 인프라 보류:** [#97](https://github.com/conanbke-ai/Nongtori_Project/pull/97)의 기존 파일럿 `6e01008adbba2558de6b9595811aab73074d53f2`는 PR마다 실행되고 `qa/evidence/*.json`이 없으면 실패한다. 그대로 활성화하지 않고 구조 정리 후 공통 검증기와 대상 SHA별 증거 계약을 대조한다. 실행은 `NOT_RUN`.
+- **연구 결과 해석:** 응애 형태 전이 [#102](https://github.com/conanbke-ai/Nongtori_Project/pull/102)의 `df8d69eed68f8d563fbb7e96898950ad292470ba` 결과는 개선 효과를 기각한 과거 실험 근거다. 제품 성능 개선으로 승계하지 않는다. #26의 연구 보류는 기존 항목을 유지한다. 원본·가중치 이동과 연구 재실행은 `NOT_RUN`.
+- **NONGTORI-DRYAD-LEGACY-DISPOSITION | PARTIAL / 전체 재적용 제외:** 로컬 구형 무게 감사 두 브랜치는 `7715a8bec04aa145b55901a7ac59e5a9549458c7`, 이미지 감사 브랜치는 `6f065c1a48fe0e0b037ec79ccbf371e5e3bb160b`를 가리킨다. 기존 대조에서 실측 시트 감사, 사진-과실 ID 연결, 이미지 수·캐시 입력 지문 검사는 main에 있었다. 전체 과실 수 일치와 메타데이터 감사 상태는 별도다. 고유 규칙 및 복구 가능성을 확인하기 전에는 브랜치를 정리하지 않는다.
