@@ -4,10 +4,10 @@ import {
   type WeightSource,
   validateWeightObservation,
 } from '../domain/weight-source';
-import type { WeightObservationRepository } from '../infrastructure/weight-observation-repository';
+import type { WeightObservationRepositoryPort } from './weight-observation-repository-port';
 
 export async function loadResolvedWeight(
-  repository: WeightObservationRepository,
+  repository: WeightObservationRepositoryPort,
   farmId: string,
   assessmentId: string,
 ) {
@@ -22,7 +22,7 @@ export async function loadResolvedWeight(
 }
 
 export async function appendWeightObservation(
-  repository: WeightObservationRepository,
+  repository: WeightObservationRepositoryPort,
   input: {
     farmId: string;
     fruitAssessmentId: string;
@@ -58,7 +58,7 @@ export async function appendWeightObservation(
 }
 
 export async function appendManualMeasuredWeight(
-  repository: WeightObservationRepository,
+  repository: WeightObservationRepositoryPort,
   input: {
     farmId: string;
     fruitAssessmentId: string;
@@ -74,7 +74,7 @@ export async function appendManualMeasuredWeight(
 }
 
 export async function appendSensorMeasuredWeight(
-  repository: WeightObservationRepository,
+  repository: WeightObservationRepositoryPort,
   input: {
     farmId: string;
     fruitAssessmentId: string;
@@ -90,7 +90,7 @@ export async function appendSensorMeasuredWeight(
 }
 
 export async function appendVisionEstimatedWeight(
-  repository: WeightObservationRepository,
+  repository: WeightObservationRepositoryPort,
   input: {
     farmId: string;
     fruitAssessmentId: string;

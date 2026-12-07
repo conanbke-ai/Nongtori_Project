@@ -1,3 +1,4 @@
+import type { AddWeightObservation, WeightAssessment, WeightObservationRepositoryPort } from '../application/weight-observation-repository-port';
 import type { WeightObservation, WeightSource } from '../domain/weight-source';
 
 type WeightObservationRow = {
@@ -30,20 +31,14 @@ function mapRow(row: WeightObservationRow): WeightObservation {
   };
 }
 
-export class WeightObservationRepository {
+export class WeightObservationRepository implements WeightObservationRepositoryPort {
   constructor(private db: D1Database) {}
 
   async assessment(farmId: string, assessmentId: string) {
     return this.db.prepare(`SELECT id, farm_id, capture_session_id, cultivar, capture_at
       FROM fruit_assessments WHERE id = ? AND farm_id = ?`)
       .bind(assessmentId, farmId)
-      .first<{
-        id: string;
-        farm_id: string;
-        capture_session_id: string | null;
-        cultivar: string;
-        capture_at: string | null;
-      }>();
+      .first<WeightAssessment>();
   }
 
   async list(assessmentId: string) {
@@ -58,18 +53,7 @@ export class WeightObservationRepository {
     return result.results.map(mapRow);
   }
 
-  async add(input: {
-    fruitAssessmentId: string;
-    source: WeightSource;
-    weightG: number;
-    confidence?: number | null;
-    modelName?: string | null;
-    modelVersion?: string | null;
-    sourceRef?: string | null;
-    measuredAt?: string | null;
-    createdByMemberId?: string | null;
-    createdAt?: string;
-  }) {
+  async add(input: AddWeightObservation) {
     const id = crypto.randomUUID();
     const createdAt = input.createdAt ?? new Date().toISOString();
     await this.db.prepare(`INSERT INTO fruit_weight_observations(
