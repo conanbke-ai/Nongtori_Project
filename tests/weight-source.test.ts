@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
+import type { WeightObservationRepositoryPort } from '../app/features/weight/application/weight-observation-repository-port';
 
 import {
   resolvePreferredWeight,
@@ -57,6 +58,7 @@ const { WeightObservationRepository } = await import(
   '../app/features/weight/infrastructure/weight-observation-repository'
 );
 const {
+  appendManualMeasuredWeight,
   appendSensorMeasuredWeight,
   appendVisionEstimatedWeight,
   loadResolvedWeight,
@@ -246,4 +248,41 @@ test('internal sensor observation supersedes manual and vision without deleting 
     json.observations.map((row) => row.source).sort(),
     ['MANUAL_MEASURED', 'SENSOR_MEASURED', 'VISION_ESTIMATED'],
   );
+});
+
+test('저장소 대역: 다른 농장의 과실은 조회 목록이나 저장에 넘기지 않는다', async () => {
+  const calls: string[][] = [];
+  const repository: WeightObservationRepositoryPort = {
+    async assessment(farmId, assessmentId) { calls.push(['assessment', farmId, assessmentId]); return null; },
+    async list() { assert.fail('소유 농장 확인에 실패하면 관측 목록을 읽지 않습니다.'); },
+    async add() { assert.fail('소유 농장 확인에 실패하면 관측값을 저장하지 않습니다.'); },
+  };
+  const input = { farmId: 'farm-b', fruitAssessmentId: 'fruit-a', weightG: 22 };
+  assert.equal(await loadResolvedWeight(repository, input.farmId, input.fruitAssessmentId), null);
+  assert.equal(await appendManualMeasuredWeight(repository, input), null);
+  assert.deepEqual(calls, [['assessment', 'farm-b', 'fruit-a'], ['assessment', 'farm-b', 'fruit-a']]);
+});
+
+test('저장소 대역: 확인 후 유효성 검사, 저장 후 다시 읽는 순서를 유지한다', async () => {
+  const calls: string[][] = [];
+  const assessment = { id: 'fruit-a', farm_id: 'farm-a', capture_session_id: null, cultivar: 'SEOLHYANG', capture_at: null };
+  const measured = observation('manual-a', 'MANUAL_MEASURED', 22, stamp);
+  const repository: WeightObservationRepositoryPort = {
+    async assessment(farmId, assessmentId) {
+      calls.push(['assessment', farmId, assessmentId]);
+      return assessment;
+    },
+    async add(input) {
+      calls.push(['add', input.fruitAssessmentId, input.source, String(input.weightG)]);
+      return measured.id;
+    },
+    async list(id) { calls.push(['list', id]); return [measured]; },
+  };
+  const input = { farmId: 'farm-a', fruitAssessmentId: 'fruit-a', weightG: 22 };
+  await assert.rejects(appendManualMeasuredWeight(repository, { ...input, weightG: 0 }), /positive finite/);
+  assert.deepEqual(calls.splice(0), [['assessment', 'farm-a', 'fruit-a']]);
+  const result = await appendManualMeasuredWeight(repository, input);
+  assert.equal(result?.id, measured.id);
+  assert.equal(result?.resolved?.provisionalWeightGrade, 'SP_WEIGHT');
+  assert.deepEqual(calls, [['assessment', 'farm-a', 'fruit-a'], ['add', 'fruit-a', 'MANUAL_MEASURED', '22'], ['list', 'fruit-a']]);
 });
