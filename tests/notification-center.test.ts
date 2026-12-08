@@ -34,7 +34,11 @@ test('notification recipient state is separate from the underlying case', () => 
   assert.ok(runtime.includes('app_notification_recipients'));
   assert.ok(runtime.includes('read_at'));
   assert.ok(runtime.includes('dismissed_at'));
-  assert.ok(api.includes('SET read_at = COALESCE(read_at, ?), dismissed_at = ?'));
+  const repository = readFileSync('app/features/notifications/infrastructure/notification-inbox-repository.ts', 'utf8');
+  assert.ok(api.includes('notificationInboxRepository.dismiss'));
+  assert.ok(repository.includes('SET read_at = COALESCE(read_at, ?), dismissed_at = ?'));
+  assert.ok(!repository.includes('DELETE FROM scouting_cases'));
+  assert.ok(!repository.includes('DELETE FROM scouting_location_states'));
   assert.ok(!api.includes('DELETE FROM scouting_cases'));
   assert.ok(!api.includes('DELETE FROM scouting_location_states'));
 });
@@ -43,4 +47,70 @@ test('suppressed scouting observations do not emit app notifications', () => {
   const service = readFileSync('app/features/pests/application/scouting-service.ts', 'utf8');
   assert.ok(service.includes("if (decision.alertDecision !== 'SUPPRESSED')"));
   assert.ok(service.includes('createScoutingAppNotification'));
+});
+
+test('inbox route preserves membership, scope, order, counts and recipient-only updates', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const sqlite = new DatabaseSync(':memory:');
+  type Parameter = string | number | null;
+  function prepare(sql: string) {
+    let args: Parameter[] = [];
+    return {
+      bind(...values: Parameter[]) { args = values; return this; },
+      async all<T>() { return { results: sqlite.prepare(sql).all(...args) as T[] }; },
+      async first<T>() { return (sqlite.prepare(sql).get(...args) as T | undefined) ?? null; },
+      async run() { sqlite.prepare(sql).run(...args); return { success: true }; },
+    };
+  }
+  const runtime = globalThis as unknown as { nongtoriTestEnv?: unknown };
+  runtime.nongtoriTestEnv = { DB: { prepare, async batch(stmts: ReturnType<typeof prepare>[]) {
+    for (const stmt of stmts) await stmt.run();
+  } } };
+  const api = await import('../app/api/notifications/route');
+  const request = (suffix = '', body?: object) => new Request('https://nongtori.test/api/notifications' + suffix, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'oai-authenticated-user-id': 'reader-a' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  try {
+    assert.equal((await api.GET(request())).status, 422);
+    const stamp = '2026-11-20T00:00:00.000Z';
+    const insertFarm = sqlite.prepare("INSERT INTO farms(id,code,name,status,created_at,updated_at) VALUES (?, ?, ?, 'ACTIVE', ?, ?)");
+    for (const farm of ['a', 'b']) insertFarm.run(farm, farm, farm, stamp, stamp);
+    const insertMember = sqlite.prepare("INSERT INTO farm_members(id,farm_id,login_id,identity_provider,identity_subject,display_name,role,status,created_at,updated_at) VALUES (?, 'a', ?, 'SITES', ?, ?, 'OWNER', 'ACTIVE', ?, ?)");
+    for (const id of ['reader-a', 'someone-else']) insertMember.run(id, id, id, id, stamp, stamp);
+    function add(id: string, farm: string, member: string, created: string) {
+      sqlite.prepare("INSERT INTO app_notifications(id,farm_id,category,notification_type,title,body,created_at) VALUES (?, ?, 'PEST', 'TEST', ?, 'test', ?)").run(id, farm, id, created);
+      sqlite.prepare('INSERT INTO app_notification_recipients(id,notification_id,recipient_member_id,created_at) VALUES (?, ?, ?, ?)').run(id, id, member, created);
+    }
+    add('old', 'a', 'reader-a', '2026-11-20T01:00:00.000Z');
+    add('new', 'a', 'reader-a', '2026-11-20T02:00:00.000Z');
+    add('other-member', 'a', 'someone-else', '2026-11-20T03:00:00.000Z');
+    add('other-farm', 'b', 'reader-a', '2026-11-20T04:00:00.000Z');
+    const get = async (suffix = '') => {
+      const response = await api.GET(request('?farmId=a' + suffix));
+      assert.equal(response.status, 200);
+      return await response.json() as { rows: { notification_id: string }[]; unreadCount: number };
+    };
+    const update = (action: string, notificationId?: string) =>
+      api.POST(request('', { farmId: 'a', action, notificationId }));
+    const recent = await get('&limit=1');
+    assert.deepEqual(recent.rows.map(row => row.notification_id), ['new']);
+    assert.equal(recent.unreadCount, 2);
+    assert.equal((await api.GET(request('?farmId=b'))).status, 403);
+    assert.equal((await update('BAD', 'new')).status, 422);
+    assert.equal((await update('READ', 'new')).status, 200);
+    assert.equal((await get()).unreadCount, 1);
+    assert.equal((await update('DISMISS', 'new')).status, 200);
+    assert.deepEqual((await get()).rows.map(row => row.notification_id), ['old']);
+    assert.equal((await update('READ_ALL')).status, 200);
+    assert.equal((await get()).unreadCount, 0);
+    const untouched = sqlite.prepare("SELECT read_at, dismissed_at FROM app_notification_recipients WHERE id LIKE 'other-%'").all();
+    assert.equal(untouched.length, 2);
+    assert.ok(untouched.every(row => row.read_at === null && row.dismissed_at === null));
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM app_notifications').get()?.count, 4);
+  } finally {
+    delete runtime.nongtoriTestEnv;
+    sqlite.close();
+  }
 });
