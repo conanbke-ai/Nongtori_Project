@@ -133,6 +133,7 @@ lint / format
 - [Design Freeze v1](docs/DESIGN_FREEZE_V1.md)
 - [Project Scope](docs/PROJECT_SCOPE.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [가격 예측 모듈](docs/PRICE_FORECAST.md)
 - [Data Strategy](docs/DATA_STRATEGY.md)
 - [Field Data Contract](docs/FIELD_DATA_CONTRACT.md)
 - [AI Decision Policy](docs/AI_DECISION_POLICY.md)
