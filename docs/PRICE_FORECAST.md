@@ -1,6 +1,6 @@
 # 농산물 시세 예측 모듈
 
-이 폴더는 아직 학습되지 않은 **실행 가능한 기준 구현**이다. 실제 모델이라고 표시하려면 KAMIS·도매시장 데이터 적재, 시간순 검증, 운영 승인, `forecast_model_registry` 등록까지 완료해야 한다.
+이 모듈은 아직 학습되지 않은 **실행 가능한 기준 구현**이다. 실제 모델이라고 표시하려면 KAMIS·도매시장 데이터 적재, 시간순 검증, 운영 승인, `forecast_model_registry` 등록까지 완료해야 한다.
 
 ## 채택 구조
 
@@ -25,7 +25,12 @@
 
 ## 실행
 
+기본 설정값은 [`configs/price_forecast.yaml`](../configs/price_forecast.yaml)에 있다.
+두 학습 명령 모두 별도의 설정 파일이 필요하면 `--config`로 지정할 수 있다. 이전 경로
+`ml/price_forecast/config.yaml`을 명시한 경우, 그 자리에 사용자 파일이 없을 때만 기본 설정을 사용한다.
+
 ```bash
+cd ml/price_forecast
 python -m venv .venv
 pip install -r requirements.txt
 python train_catboost.py --data data/prices.parquet --output artifacts/catboost-v1

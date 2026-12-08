@@ -11,13 +11,13 @@ from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint
 from pytorch_forecasting import GroupNormalizer, TemporalFusionTransformer, TimeSeriesDataSet
 from pytorch_forecasting.metrics import QuantileLoss
 
-from features import add_calendar_features, load_config, load_price_data
+from features import DEFAULT_CONFIG, add_calendar_features, load_config, load_price_data
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="글로벌 다중 시계열 TFT 가격 예측 학습")
     parser.add_argument("--data", required=True)
-    parser.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
 

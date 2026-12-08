@@ -8,14 +8,14 @@ import joblib
 import numpy as np
 from catboost import CatBoostRegressor
 
-from features import add_lag_features, load_config, load_price_data, temporal_split
+from features import DEFAULT_CONFIG, add_lag_features, load_config, load_price_data, temporal_split
 from metrics import mae, pinball_loss, smape
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="농산물 등급별 가격 분위수 CatBoost 학습")
     parser.add_argument("--data", required=True, help="CSV 또는 Parquet 가격 이력")
-    parser.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--output", required=True, help="모델 산출물 폴더")
     args = parser.parse_args()
 

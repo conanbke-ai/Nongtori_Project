@@ -8,8 +8,15 @@ import pandas as pd
 import yaml
 
 
+LEGACY_CONFIG = Path(__file__).resolve().with_name("config.yaml")
+DEFAULT_CONFIG = LEGACY_CONFIG.parents[2] / "configs" / "price_forecast.yaml"
+
+
 def load_config(path: str | Path) -> dict[str, Any]:
-    with Path(path).open("r", encoding="utf-8") as handle:
+    source = Path(path)
+    if not source.exists() and source.resolve() == LEGACY_CONFIG:
+        source = DEFAULT_CONFIG
+    with source.open("r", encoding="utf-8") as handle:
         return yaml.safe_load(handle)
 
 
