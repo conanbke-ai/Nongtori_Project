@@ -1794,6 +1794,11 @@ normal one-command dryad-weight-audit
 
 ### 2026-12-04 · Windows 작업대장 잔여 기록
 
+- **N-C-JINJU-PRICE-TRAINING | DEFERRED_AFTER_ARCHITECTURE** · 담당 N-C, 통합 N-A. 원본 [#111](https://github.com/conanbke-ai/Nongtori_Project/pull/111) `feat/price-incremental-planner@0e8881af9f736a428909f2999e95bbfb0229207a`를 보존한다. aT 수집·보관·기준 예측·합성 매출 검증의 기존 반영 [#114](https://github.com/conanbke-ai/Nongtori_Project/pull/114)·[#115](https://github.com/conanbke-ai/Nongtori_Project/pull/115)·[#116](https://github.com/conanbke-ai/Nongtori_Project/pull/116)과, 문서·설정 위치를 정리한 [#125](https://github.com/conanbke-ai/Nongtori_Project/pull/125) `eafa0b40d863b882c0d7ff49c600af6f9e703fea`를 다시 이관하지 않는다.
+  - 재사용: 원본 `ml/price_forecast/features.py`의 입력 SHA-256 및 가용 시각 검사, 시장·산지·시계열 키 보존, 과거 관측만 쓰는 특징과 합성 테스트를 신구 구조에 맞게 검토한다. 모델 학습 CLI/설정·평가 분할은 전체 병합하지 않는다.
+  - 미반영 사유: 원본 `split_training_prices`는 전체 입력의 마지막 거래일로부터 홀드아웃 경계를 역산한다. 정확한 원본 소스와 합성 CSV를 실행했을 때 기존 해시는 바뀐 바이트를 정상 거부했지만, 같은 정답 가용 마감에 타 시장의 1월 9일 한 행과 새 해시를 넣으면 대상 시장 가격 8행의 내용이 그대로여도 1월 7일이 최종 시험에서 모델 선택 검증으로 이동했다. 달력상 토요일과 월요일만 있는 합성 시계열은 TFT 연속성 검사에서 거절됐다. 진주 실데이터의 누출·누락 또는 모델 성능을 확인한 것은 아니다.
+  - 재개·완료 기준: 구조 정리 후 진주 **거래 시장을 먼저 고정**하고 산지는 별도 필드로 보존한다. KST 기준 학습·선택 검증·미사용 최종 시험 날짜, 정답 가용 마감, 입력 판본과 해시를 실행 기록에 명시한다. 무관한 시장 또는 새 거래일 추가로 기존 시험 행이 이동하지 않고, 확인된 휴장과 실제 유실을 구분하며 가격을 임의 보간하지 않아야 한다. 기준선·CatBoost·TFT 비교는 동일한 예측 시작 시각·대상 행에 1/3/7일별로 맞춘다. 실제 수집·학습·운영 적용은 `NOT_RUN`.
+
 - **NONGTORI-BRANCH-DISPOSITION | PARTIAL** · N-A. 기준 main `eb9b8c0f5451f75d8d861983f263d8d9748cc0ea`. #113 사진 복구와 #111 진주 가격의 잔여 범위는 보류한다. 매출 화면과 Dryad CLI의 과거 로컬 전용 상태는 위 실제 병합 기록으로 대체한다.
 - **사진 복구 보존 근거:** #113 전체 Git 번들 `nongtori-pr113-e87b0f73-full.bundle`의 SHA-256 `1b1de47fa126425949d3bb89eaec103649944967d880d7379cb6dd0979fa7e48`을 대조했다. 동일 커밋·트리 독립 복원은 과거 로컬 검증 기록이며 이번에는 해시만 재확인했다. 재복원과 원본 데이터 검증은 `NOT_RUN`.
 - **검증 인프라 보류:** [#97](https://github.com/conanbke-ai/Nongtori_Project/pull/97)의 기존 파일럿 `6e01008adbba2558de6b9595811aab73074d53f2`는 PR마다 실행되고 `qa/evidence/*.json`이 없으면 실패한다. 그대로 활성화하지 않고 구조 정리 후 공통 검증기와 대상 SHA별 증거 계약을 대조한다. 실행은 `NOT_RUN`.
