@@ -39,17 +39,21 @@ def exercise(trainer, argv, yaml_loader):
         "pytorch_forecasting.metrics": module("pytorch_forecasting.metrics", QuantileLoss=None),
     }
     fake_modules["lightning"].pytorch = fake_modules["lightning.pytorch"]
-    spec = importlib.util.spec_from_file_location("features", MODULE / "features.py")
-    features = importlib.util.module_from_spec(spec)
+    spec = importlib.util.spec_from_file_location("training_input", MODULE / "training_input.py")
+    training_input = importlib.util.module_from_spec(spec)
+    fake_modules["training_input"] = training_input
+    feature_spec = importlib.util.spec_from_file_location("features", MODULE / "features.py")
+    features = importlib.util.module_from_spec(feature_spec)
     fake_modules["features"] = features
     with patch.dict(sys.modules, fake_modules), patch.object(sys, "path", [str(MODULE), *sys.path]):
-        spec.loader.exec_module(features)
+        spec.loader.exec_module(training_input)
+        feature_spec.loader.exec_module(features)
 
         def stop(data, config):
             supplied.update(data=data, config=config)
             raise StopBeforeDataRead
 
-        with patch.object(features, "load_price_data", stop), patch.object(sys, "argv", [trainer, "--data", "untouched.csv", "--output", "untouched", *argv]):
+        with patch.object(training_input, "load_price_data", stop), patch.object(sys, "argv", [trainer, "--data", "untouched.csv", "--output", "untouched", *argv]):
             try:
                 runpy.run_path(str(MODULE / trainer), run_name="__main__")
             except StopBeforeDataRead:

@@ -8,7 +8,8 @@ import joblib
 import numpy as np
 from catboost import CatBoostRegressor
 
-from features import DEFAULT_CONFIG, add_lag_features, load_config, load_price_data, temporal_split
+from features import add_lag_features, temporal_split
+from training_input import DEFAULT_CONFIG, load_config, load_price_data
 from metrics import mae, pinball_loss, smape
 
 

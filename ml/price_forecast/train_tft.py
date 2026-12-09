@@ -11,7 +11,8 @@ from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint
 from pytorch_forecasting import GroupNormalizer, TemporalFusionTransformer, TimeSeriesDataSet
 from pytorch_forecasting.metrics import QuantileLoss
 
-from features import DEFAULT_CONFIG, add_calendar_features, load_config, load_price_data
+from features import add_calendar_features
+from training_input import DEFAULT_CONFIG, load_config, load_price_data
 
 
 def main() -> None:
