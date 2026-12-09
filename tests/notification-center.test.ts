@@ -114,3 +114,47 @@ test('inbox route preserves membership, scope, order, counts and recipient-only 
     sqlite.close();
   }
 });
+
+test('scouting alert emission preserves message, metadata and active recipient bindings', async () => {
+  type Parameter = string | null;
+  const writes: { sql: string; args: Parameter[] }[] = [];
+  const reads: { sql: string; args: Parameter[] }[] = [];
+  function prepare(sql: string) {
+    let args: Parameter[] = [];
+    return {
+      bind(...values: Parameter[]) { args = values; return this; },
+      async run() { writes.push({ sql, args }); },
+      async all() { reads.push({ sql, args }); return { results: [{ id: 'active-a' }, { id: 'active-b' }] }; },
+    };
+  }
+  const runtime = globalThis as unknown as { nongtoriTestEnv?: unknown };
+  runtime.nongtoriTestEnv = { DB: { prepare, async batch(stmts: ReturnType<typeof prepare>[]) {
+    for (const stmt of stmts) await stmt.run();
+  } } };
+  try {
+    const { createScoutingAppNotification } = await import('../app/features/notifications/application/notification-service');
+    const input = {
+      farmId: 'farm-test', locationStateId: 'location-test', caseId: 'case-test', locationKey: 'H01:B02',
+      issueCode: 'SPIDER_MITE', decision: 'ESCALATED', reason: 'POST_TREATMENT_REBOUND',
+      observationId: 'observation-test', createdAt: '2026-12-09T00:00:00.000Z',
+    };
+    const result = await createScoutingAppNotification(input);
+    assert.equal(result.recipientCount, 2);
+    const alert = writes.find(row => row.sql.startsWith('INSERT INTO app_notifications'));
+    assert.deepEqual(alert?.args, [
+      result.notificationId, 'farm-test', 'CRITICAL', 'H01-B02 조치 후 다시 확인이 필요합니다',
+      '응애 의심 · 조치 후 이상 신호가 다시 감지되었습니다.', 'case-test', 'location-test', 'case-test',
+      JSON.stringify({ scoutingObservationId: 'observation-test', locationStateId: 'location-test',
+        caseId: 'case-test', issueCode: 'SPIDER_MITE', decision: 'ESCALATED', reason: 'POST_TREATMENT_REBOUND' }),
+      input.createdAt,
+    ]);
+    assert.deepEqual(reads.map(row => row.args), [['farm-test']]);
+    assert.match(reads[0].sql, /status = 'ACTIVE' ORDER BY created_at/);
+    assert.deepEqual(writes.filter(row => row.sql.startsWith('INSERT OR IGNORE')).map(row => row.args.slice(1)), [
+      [result.notificationId, 'active-a', input.createdAt],
+      [result.notificationId, 'active-b', input.createdAt],
+    ]);
+  } finally {
+    delete runtime.nongtoriTestEnv;
+  }
+});
