@@ -7,7 +7,6 @@ import csv
 import hashlib
 import io
 import json
-import math
 from bisect import bisect_left, insort
 from collections import defaultdict
 from dataclasses import asdict
@@ -16,6 +15,7 @@ from pathlib import Path
 from statistics import fmean
 from typing import Iterable
 
+from .baseline_scoring import score_predictions
 from .daily_price_input import (
     CSV_FIELDS as CSV_FIELDS,
     SERIES_FIELDS as SERIES_FIELDS,
@@ -23,31 +23,6 @@ from .daily_price_input import (
     load_daily_prices as load_daily_prices,
 )
 from .incremental_planner import KST, Series
-
-
-def _metrics(actual: list[float], predicted: list[float]) -> dict[str, float | None]:
-    errors = [abs(observed - forecast) for observed, forecast in zip(actual, predicted, strict=True)]
-    denominators = [observed + forecast for observed, forecast in zip(actual, predicted, strict=True)]
-    total = math.fsum(actual)
-    return {
-        "mae_krw_per_kg": fmean(errors),
-        "rmse_krw_per_kg": math.sqrt(fmean(error ** 2 for error in errors)),
-        "smape_percent": fmean(
-            2 * (error / denominator) if denominator else 0.0
-            for error, denominator in zip(errors, denominators, strict=True)
-        ) * 100,
-        "wape_percent": math.fsum(errors) / total * 100 if total else None,
-    }
-
-
-def _score_predictions(predictions: list[dict], baselines: tuple[str, ...]) -> dict | None:
-    if not predictions:
-        return None
-    actual_prices = [row["actual_krw_per_kg"] for row in predictions]
-    return {
-        name: _metrics(actual_prices, [row[f"{name}_krw_per_kg"] for row in predictions])
-        for name in baselines
-    }
 
 
 def _evaluate_series(
@@ -121,12 +96,12 @@ def _evaluate_series(
         "no_actual_days": no_actual_days,
         "withdrawn_actual_days": withdrawn_actual_days,
         "insufficient_history_days": insufficient_history_days,
-        "metrics": _score_predictions(predictions, ("latest", "moving_average")),
+        "metrics": score_predictions(predictions, ("latest", "moving_average")),
         "predictions": predictions,
         "seasonal_comparison": {
             "scored_days": len(seasonal_predictions),
             "missing_seasonal_history_days": len(predictions) - len(seasonal_predictions),
-            "metrics": _score_predictions(seasonal_predictions, ("latest", "moving_average", "seasonal_naive")),
+            "metrics": score_predictions(seasonal_predictions, ("latest", "moving_average", "seasonal_naive")),
             "predictions": seasonal_predictions,
         },
     }
