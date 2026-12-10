@@ -15,8 +15,9 @@ from pathlib import Path
 
 from .at_auction import (
     ADAPTER_VERSION, AuctionCodebook, AuctionEdition, AuctionError, AuctionQuery,
-    fetch_edition, https_transport, load_codebook,
+    fetch_edition, load_codebook,
 )
+from .at_auction_transport import https_transport
 from .auction_history import (
     WithdrawalEvidence, reconcile_auction_editions, summarize_population, write_daily_prices,
 )
