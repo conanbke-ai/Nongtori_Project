@@ -200,3 +200,52 @@ test('every catalog target can be captured without fabricating inference output;
   const body = new FormData(); body.set('farmId', 'test-a'); body.set('pestCode', 'APHID'); body.set('rgbImage', new File(['TEST_ONLY'], 'fixture.png', { type: 'image/png' }));
   assert.equal((await capture.POST(new Request('https://nongtori.test/api/pest-capture', { method: 'POST', headers: { 'oai-authenticated-user-id': 'outsider' }, body }))).status, 403);
 });
+
+test('operation history retains farm scope, Korean date boundaries and pagination', async () => {
+  sqlite.exec('BEGIN');
+  try {
+    for (let n = 0; n < 12; n += 1) {
+      const id = `history-fixture-${n}`;
+      const time = n === 0 ? '2026-10-01T14:59:59Z'
+        : n === 1 ? '2026-10-01T15:00:00Z'
+        : `2026-10-02T00:${String(n).padStart(2, '0')}:00Z`;
+      session(id);
+      sqlite.prepare('UPDATE capture_sessions SET started_at = ? WHERE id = ?').run(time, id);
+    }
+    for (const [id, farmId, sourceType, status] of [
+      ['history-foreign', 'test-b', 'VIDEO_IMPORT', 'UPLOADED_AWAITING_MODEL'],
+      ['history-robot', 'test-a', 'ROBOT', 'UPLOADED_AWAITING_MODEL'],
+      ['history-manual', 'test-a', 'PERSONAL_CAPTURE', 'UPLOADED_AWAITING_MODEL'],
+      ['history-complete', 'test-a', 'VIDEO_IMPORT', 'COMPLETED'],
+    ]) {
+      session(id, farmId);
+      sqlite.prepare('UPDATE capture_sessions SET started_at = ?, source_type = ?, processing_status = ? WHERE id = ?')
+        .run('2026-10-02T06:00:00Z', sourceType, status, id);
+    }
+    const filter = 'from=2026-10-02&to=2026-10-02&sourceType=VIDEO_IMPORT&status=UPLOADED_AWAITING_MODEL';
+    const get = async (query: string, actor = 'owner') => {
+      const res = await history.GET(request(`operation-history?${query}`, actor));
+      return { status: res.status, body: await res.json() };
+    };
+    const pageOne = await get(`farmId=test-a&${filter}&limit=1&page=-2`);
+    assert.equal(pageOne.status, 200);
+    assert.equal(pageOne.body.page, 1);
+    assert.equal(pageOne.body.limit, 10);
+    assert.equal(pageOne.body.total, 11);
+    assert.equal(pageOne.body.pageCount, 2);
+    assert.deepEqual(pageOne.body.rows.map((row: { id: string }) => row.id),
+      Array.from({ length: 10 }, (_, n) => `history-fixture-${11 - n}`));
+    const pageTwo = await get(`farmId=test-a&${filter}&limit=10&page=2`);
+    assert.deepEqual(pageTwo.body.rows.map((row: { id: string }) => row.id), ['history-fixture-1']);
+    assert.equal(pageTwo.body.total, 11);
+    assert.equal((await get(filter)).body.total, 11);
+    assert.equal((await get(`farmId=test-b&${filter}`)).status, 403);
+    assert.equal((await get(`farmId=test-a&${filter}`, 'outsider')).status, 403);
+    assert.equal((await get('farmId=test-a&itemId=not-on-this-farm')).status, 400);
+    assert.equal((await get('farmId=test-a&from=2026-10-03&to=2026-10-02')).status, 400);
+    assert.equal((await get('farmId=test-a&from=invalid')).status, 400);
+    assert.equal((await get('farmId=test-a&sourceType=ROBOT')).status, 400);
+  } finally {
+    sqlite.exec('ROLLBACK');
+  }
+});
