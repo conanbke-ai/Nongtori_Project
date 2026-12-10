@@ -158,3 +158,40 @@ test('scouting alert emission preserves message, metadata and active recipient b
     delete runtime.nongtoriTestEnv;
   }
 });
+
+test('scouting notification application initializes and formats before calling the writer', async () => {
+  const { createScoutingNotificationService } = await import('../app/features/notifications/application/create-scouting-notification');
+  const steps: string[] = [];
+  const create = createScoutingNotificationService({
+    initialize: async () => { steps.push('initialize'); },
+    newId: () => { steps.push('newId'); return 'synthetic-id'; },
+    write: async (notification) => {
+      steps.push('write');
+      assert.equal(notification.notificationId, 'synthetic-id');
+      assert.equal(notification.farmId, 'farm-test');
+      assert.equal(notification.severity, 'WARNING');
+      return 0;
+    },
+  });
+  assert.deepEqual(await create({
+    farmId: 'farm-test', locationStateId: 'loc', caseId: null, locationKey: 'H01:B02',
+    issueCode: null, decision: 'RECHECK_REQUESTED', reason: 'STALE_PREVIOUS_CHECK',
+    observationId: 'observation-test', createdAt: '2026-12-09T00:00:00.000Z',
+  }), { notificationId: 'synthetic-id', recipientCount: 0 });
+  assert.deepEqual(steps, ['initialize', 'newId', 'write']);
+});
+
+test('scouting initialization failure never generates an id or writes an alert', async () => {
+  const { createScoutingNotificationService } = await import('../app/features/notifications/application/create-scouting-notification');
+  const failure = new Error('synthetic initialization failure');
+  const create = createScoutingNotificationService({
+    initialize: async () => { throw failure; },
+    newId: () => { assert.fail('unexpected id generation'); },
+    write: async () => { assert.fail('unexpected write'); },
+  });
+  await assert.rejects(create({
+    farmId: 'farm-test', locationStateId: 'loc', caseId: null, locationKey: 'H01:B02',
+    issueCode: null, decision: 'RECHECK_REQUESTED', reason: 'STALE_PREVIOUS_CHECK',
+    observationId: 'observation-test', createdAt: '2026-12-09T00:00:00.000Z',
+  }), (err) => err === failure);
+});
