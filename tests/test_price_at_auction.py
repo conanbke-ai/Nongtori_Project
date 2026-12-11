@@ -172,6 +172,17 @@ class AuctionAdapterTests(unittest.TestCase):
 
 
 class AuctionArchiveTests(unittest.TestCase):
+    def test_archive_and_population_do_not_load_the_forecast_baseline(self):
+        command = [
+            sys.executable, "-S", "-c",
+            "import sys; sys.modules['ml.price_forecast.baseline'] = None; "
+            "from ml.price_forecast.auction_archive import summarize_population; "
+            "from ml.price_forecast.auction_history import summarize_population as legacy; "
+            "assert summarize_population is legacy",
+        ]
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_export_cli_replays_capture_and_does_not_clobber(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

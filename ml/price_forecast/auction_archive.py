@@ -19,8 +19,10 @@ from .at_auction import (
 )
 from .at_auction_transport import https_transport
 from .auction_history import (
-    WithdrawalEvidence, reconcile_auction_editions, summarize_population, write_daily_prices,
+    WithdrawalEvidence, reconcile_auction_editions, write_daily_prices,
 )
+
+from .auction_population import summarize_population
 
 from .auction_archive_repository import (
     SCHEMA as SCHEMA,
