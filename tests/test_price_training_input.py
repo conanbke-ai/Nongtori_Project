@@ -61,3 +61,46 @@ class PriceTrainingInputTests(unittest.TestCase):
                 reader.assert_called_once_with(path)
                 self.assertEqual(normalized["market"].tolist(), ["UNKNOWN"])
                 self.assertEqual(normalized["price"].tolist(), [10])
+
+    def test_csv_rejects_infinite_target_and_observed_values(self):
+        for column, price, volume in (
+            ("price", "inf", "32"),
+            ("price", "-inf", "32"),
+            ("volume", "130", "inf"),
+            ("volume", "130", "-inf"),
+        ):
+            with self.subTest(column=column, price=price, volume=volume):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "prices.csv"
+                    path.write_text(
+                        "day,price,market,volume\n"
+                        "2026-01-01,100,Jinju,30\n"
+                        f"2026-01-02,{price},Jinju,{volume}\n",
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, f"{column}.*무한대"):
+                        self.training_input.load_price_data(path, self.config)
+
+    def test_parquet_reader_rejects_infinite_price(self):
+        import pandas as pd
+
+        data = pd.DataFrame(
+            {"day": ["2026-01-01"], "price": [float("inf")], "market": ["Jinju"]}
+        )
+        with patch("pandas.read_parquet", return_value=data):
+            with self.assertRaisesRegex(ValueError, "price.*무한대"):
+                self.training_input.load_price_data(Path("synthetic.parquet"), self.config)
+
+    def test_zero_and_missing_observation_keep_existing_meaning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "prices.csv"
+            path.write_text(
+                "day,price,market,volume\n"
+                "2026-01-01,0,Jinju,0\n"
+                "2026-01-02,100,Jinju,\n",
+                encoding="utf-8",
+            )
+            frame = self.training_input.load_price_data(path, self.config)
+        self.assertEqual(frame["price"].tolist(), [0, 100])
+        self.assertEqual(frame["volume"].iloc[0], 0)
+        self.assertTrue(frame["volume"].isna().iloc[1])

@@ -22,6 +22,14 @@ def load_config(path: str | Path) -> dict[str, Any]:
         return yaml.safe_load(handle)
 
 
+def _parse_numeric_column(frame: pd.DataFrame, column: str) -> pd.Series:
+    values = pd.to_numeric(frame[column], errors="coerce")
+    infinite_count = int(np.isinf(values).sum())
+    if infinite_count:
+        raise ValueError(f"{column} 열에 무한대가 {infinite_count}건 있습니다. 원본 값을 확인하세요.")
+    return values
+
+
 def load_price_data(path: str | Path, config: dict[str, Any]) -> pd.DataFrame:
     source = Path(path)
     frame = pd.read_parquet(source) if source.suffix.lower() in {".parquet", ".pq"} else pd.read_csv(source)
@@ -35,13 +43,13 @@ def load_price_data(path: str | Path, config: dict[str, Any]) -> pd.DataFrame:
         raise ValueError(f"필수 열 누락: {', '.join(missing)}")
 
     frame[date_col] = pd.to_datetime(frame[date_col], errors="raise").dt.normalize()
-    frame[target_col] = pd.to_numeric(frame[target_col], errors="coerce")
+    frame[target_col] = _parse_numeric_column(frame, target_col)
     for column in groups:
         frame[column] = frame[column].fillna("UNKNOWN").astype(str)
     for column in data.get("observed_numeric_columns", []):
         if column not in frame.columns:
             frame[column] = np.nan
-        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+        frame[column] = _parse_numeric_column(frame, column)
 
     frame = frame.dropna(subset=[target_col]).sort_values([*groups, date_col]).reset_index(drop=True)
     duplicate = frame.duplicated([*groups, date_col], keep=False)
