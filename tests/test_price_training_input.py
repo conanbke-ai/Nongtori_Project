@@ -48,6 +48,36 @@ class PriceTrainingInputTests(unittest.TestCase):
         prepared = self.features.add_lag_features(raw, self.config)
         self.assertEqual(prepared["price_lag_1"].iloc[1], 100.0)
 
+    def test_csv_preserves_numeric_looking_series_keys_and_true_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "prices.csv"
+            path.write_text(
+                "day,price,market,grade,volume\n"
+                "2026-01-01,100,001,01,0\n"
+                "2026-01-01,200,1,1,\n"
+                "2026-01-02,130,001,01,10\n"
+                "2026-01-02,9,,,\n",
+                encoding="utf-8",
+            )
+            self.config["data"]["group_columns"].append("grade")
+            prepared = self.features.add_lag_features(
+                self.training_input.load_price_data(path, self.config), self.config
+            )
+        self.assertEqual(prepared[["market", "grade"]].values.tolist(),
+                         [["001", "01"], ["001", "01"], ["1", "1"], ["UNKNOWN", "UNKNOWN"]])
+        self.assertEqual(prepared["price"].tolist(), [100, 130, 200, 9])
+        self.assertEqual(prepared["price_lag_1"].iloc[1], 100)
+        self.assertTrue(prepared["price_lag_1"].iloc[[0, 2, 3]].isna().all())
+        self.assertEqual(prepared["volume"].iloc[0], 0)
+        self.assertTrue(prepared["volume"].iloc[2:].isna().all())
+
+    def test_csv_still_rejects_exact_duplicate_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "prices.csv"
+            path.write_text("day,price,market\n2026-01-01,100,001\n2026-01-01,130,001\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "시계열 키가 중복"):
+                self.training_input.load_price_data(path, self.config)
+
     def test_parquet_path_dispatch_normalizes_a_simulated_reader_result(self):
         import pandas as pd
 

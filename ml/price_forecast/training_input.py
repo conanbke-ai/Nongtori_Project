@@ -32,11 +32,16 @@ def _parse_numeric_column(frame: pd.DataFrame, column: str) -> pd.Series:
 
 def load_price_data(path: str | Path, config: dict[str, Any]) -> pd.DataFrame:
     source = Path(path)
-    frame = pd.read_parquet(source) if source.suffix.lower() in {".parquet", ".pq"} else pd.read_csv(source)
     data = config["data"]
     date_col = data["date_column"]
     target_col = data["target_column"]
     groups = data["group_columns"]
+    # Identifiers such as "001" are not numbers: inference can merge distinct series.
+    frame = (
+        pd.read_parquet(source)
+        if source.suffix.lower() in {".parquet", ".pq"}
+        else pd.read_csv(source, dtype={column: "string" for column in groups})
+    )
     required = [date_col, target_col, *groups]
     missing = [column for column in required if column not in frame.columns]
     if missing:
