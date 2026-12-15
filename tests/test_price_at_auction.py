@@ -214,6 +214,77 @@ class AuctionArchiveTests(unittest.TestCase):
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
             self.assertEqual(output.read_bytes(), payload)
 
+    def test_export_cli_withholds_unverified_multipage_captures_only_in_scope(self):
+        for case in ("correction", "disappearance", "broad", "unrelated"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                archive, reference, evidence, output = (root / name for name in ("db", "codes.json", "source", "prices.csv"))
+                evidence.write_bytes(b"synthetic standard-code evidence")
+                reference.write_text(json.dumps({
+                    "evidence_sha256": hashlib.sha256(evidence.read_bytes()).hexdigest(),
+                    "markets": ["01"], "corporations": [["01", "00001101"]],
+                    "products": [["08", "04", "02"], ["08", "04", "03"]],
+                    "origins": ["05"], "grades": ["11"], "packages": ["101"],
+                    "sizes": ["100"], "units": ["12"],
+                }))
+                codes = load_codebook(reference.read_bytes())
+                if case != "broad":
+                    previous_rows = [trade()]
+                    if case == "disappearance":
+                        previous_rows.append(trade(spm_no=15))
+                    previous = parse_edition(QUERY, (page(previous_rows),), codes)
+                    collect(archive, QUERY, codes, lambda: previous)
+
+                query = QUERY
+                first = trade(scsbd_prc="42000.000", totprc="252000.000")
+                if case == "broad":
+                    query = replace(QUERY, cultivar=None)
+                    first["gds_sclsf_cd"] = "03"
+                elif case == "unrelated":
+                    query = replace(QUERY, cultivar="03")
+                    first.update(gds_sclsf_cd="03", spm_no=23)
+                captures = (
+                    page([first], size=1, total=2, at=NOW + timedelta(minutes=1)),
+                    page([{**first, "spm_no": 14}], number=2, size=1, total=2,
+                         at=NOW + timedelta(minutes=2)),
+                )
+                captured = parse_edition(query, captures, codes)
+                collect(archive, query, codes, lambda: captured, refresh=True)
+                archive_before = archive.read_bytes()
+                command = [
+                    sys.executable, "-B", "-S", "-m", "ml.price_forecast.auction_archive",
+                    "--archive", str(archive), "--codebook", str(reference), "--code-evidence", str(evidence),
+                ]
+                inspect = subprocess.run([*command, "inspect"], check=True, capture_output=True, text=True)
+                self.assertEqual(
+                    json.loads(inspect.stdout)["editions"][-1]["page_hashes"],
+                    [capture.sha256 for capture in captures],
+                )
+                export = [*command, "export", "--category", "08", "--product", "04",
+                          "--cultivar", "02", "--output", str(output)]
+                if case == "unrelated":
+                    result = subprocess.run(export, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    with output.open() as stream:
+                        normalized, = load_daily_prices(stream)
+                    self.assertEqual(normalized.price_krw_per_kg, 20500)
+                else:
+                    files_before = set(root.iterdir())
+                    for existing in (False, True):
+                        if existing:
+                            output.write_bytes(b"previously published CSV")
+                        result = subprocess.run(export, capture_output=True, text=True)
+                        self.assertEqual(result.returncode, 2)
+                        self.assertEqual(result.stdout, "")
+                        self.assertIn("CSV export withheld", result.stderr)
+                        self.assertIn("no confirmed common provider edition", result.stderr)
+                        self.assertNotIn("00001101", result.stderr)
+                        if existing:
+                            self.assertEqual(output.read_bytes(), b"previously published CSV")
+                        self.assertEqual(set(root.iterdir()), files_before | ({output} if existing else set()))
+                self.assertEqual(archive.read_bytes(), archive_before)
+                self.assertEqual(load_editions(archive, codes)[-1].captures, captures)
+
     def test_reuse_preserves_first_available_time_and_refresh_versions(self):
         original = edition(page([trade()]))
         identical = edition(page([trade()], at=NOW + timedelta(hours=1)))
