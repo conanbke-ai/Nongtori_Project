@@ -571,6 +571,17 @@ def audit_datasheet(path: Path) -> dict[str, Any]:
             raw_photo = _value_at(row, mapping["photo"])
             photo_values[raw_photo if raw_photo else "<EMPTY>"] += 1
 
+    review_required = bool(
+        relation_violations
+        or any(item["delta_with_minus_without"] > 3.0 for item in calyx_delta_samples)
+    )
+    if review_required:
+        review_reason = "CALYX_RELATION_ANOMALIES_PRESENT"
+    elif relation_checked:
+        review_reason = "NO_CALYX_RELATION_ANOMALIES"
+    else:
+        review_reason = "NO_PAIRED_CALYX_VALUES"
+
     return {
         "source_id": "DATA-QUAL-002",
         "dataset_doi": DRYAD_DATASET_DOI,
@@ -612,11 +623,8 @@ def audit_datasheet(path: Path) -> dict[str, Any]:
             "calyx_relation_anomaly_policy": "FLAG_FOR_REVIEW_DO_NOT_AUTO_EXCLUDE",
         },
         "data_quality_review": {
-            "required": bool(
-                relation_violations
-                or any(item["delta_with_minus_without"] > 3.0 for item in calyx_delta_samples)
-            ),
-            "reason": "CALYX_RELATION_ANOMALIES_PRESENT" if calyx_delta_samples else "NO_PAIRED_CALYX_VALUES",
+            "required": review_required,
+            "reason": review_reason,
         },
         "weight_grade_bins": weight_grade_bins,
         "primary_weight_grade_bins": weight_grade_bins.get(PRIMARY_WEIGHT_FIELD, {}),

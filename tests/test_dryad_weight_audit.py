@@ -95,6 +95,19 @@ class DryadWeightAuditTests(unittest.TestCase):
             self.assertEqual(report["primary_weight_grade_bins"]["JM_WEIGHT_CANDIDATE"], 1)
             self.assertFalse(report["weight_training_ready"])
 
+    def test_normal_calyx_pair_requires_no_quality_review(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "datasheet.xlsx"
+            write_xlsx(
+                path,
+                ["Fruit ID", "Width mm", "Height mm", "Weight with calyx g", "Weight without calyx g"],
+                [["1", 30.0, 40.0, 23.0, 22.0]],
+            )
+
+            review = audit_datasheet(path)["data_quality_review"]
+            self.assertFalse(review["required"])
+            self.assertEqual(review["reason"], "NO_CALYX_RELATION_ANOMALIES")
+
     def test_real_dryad_header_aliases_are_resolved(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "datasheet.xlsx"
