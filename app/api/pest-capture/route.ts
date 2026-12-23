@@ -11,6 +11,26 @@ function extension(name: string) {
   return name.toLowerCase().match(/\.([a-z0-9]{1,8})$/)?.[1] ?? 'jpg';
 }
 
+function validateCapturePhotos(
+  rgb: FormDataEntryValue | null,
+  thermal: FormDataEntryValue | null,
+): { files: { file: File; modality: string }[] } | { error: string; status: number } {
+  if (!(rgb instanceof File) || rgb.size === 0 || !rgb.type.startsWith('image/')) {
+    return { error: '잎의 일반 사진을 선택해 주세요.', status: 422 };
+  }
+  const files = [
+    { file: rgb, modality: 'LEAF_RGB' },
+    ...(thermal instanceof File && thermal.size > 0 ? [{ file: thermal, modality: 'LEAF_THERMAL' }] : []),
+  ];
+  if (files.some(({ file }) => !file.type.startsWith('image/'))) {
+    return { error: '이미지 파일만 접수할 수 있습니다.', status: 422 };
+  }
+  if (files.reduce((sum, { file }) => sum + file.size, 0) > MAX_CAPTURE_TOTAL_BYTES) {
+    return { error: '사진 합계는 40MB 이하여야 합니다.', status: 413 };
+  }
+  return { files };
+}
+
 export async function receivePestCapture(request: Request, legacyDefault?: string) {
   const uploadedKeys: string[] = [];
   try {
@@ -22,19 +42,11 @@ export async function receivePestCapture(request: Request, legacyDefault?: strin
     const rgb = form.get('rgbImage');
     const thermal = form.get('thermalImage');
     if (!farmId) return NextResponse.json({ error: '농장을 먼저 선택해 주세요.' }, { status: 422 });
-    if (!(rgb instanceof File) || rgb.size === 0 || !rgb.type.startsWith('image/')) {
-      return NextResponse.json({ error: '잎의 일반 사진을 선택해 주세요.' }, { status: 422 });
+    const photoInput = validateCapturePhotos(rgb, thermal);
+    if ('error' in photoInput) {
+      return NextResponse.json({ error: photoInput.error }, { status: photoInput.status });
     }
-    const files = [
-      { file: rgb, modality: 'LEAF_RGB' },
-      ...(thermal instanceof File && thermal.size > 0 ? [{ file: thermal, modality: 'LEAF_THERMAL' }] : []),
-    ];
-    if (files.some(({ file }) => !file.type.startsWith('image/'))) {
-      return NextResponse.json({ error: '이미지 파일만 접수할 수 있습니다.' }, { status: 422 });
-    }
-    if (files.reduce((sum, { file }) => sum + file.size, 0) > MAX_CAPTURE_TOTAL_BYTES) {
-      return NextResponse.json({ error: '사진 합계는 40MB 이하여야 합니다.' }, { status: 413 });
-    }
+    const { files } = photoInput;
 
     await ensureSchema();
     const farm = await env.DB.prepare("SELECT id FROM farms WHERE id = ? AND status = 'ACTIVE'").bind(farmId).first();
