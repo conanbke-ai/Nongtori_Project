@@ -1,18 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { ensureSchema } from '@/db';
+import type { OperationHistoryQuery, OperationHistoryRepositoryPort } from '../application/operation-history-repository-port';
 
-type OperationHistoryQuery = {
-  farmId: string;
-  itemId: string;
-  from: string;
-  to: string;
-  sourceType: string;
-  status: string;
-  page: number;
-  limit: number;
-};
-
-export function createOperationHistoryRepository(database: () => D1Database, initialize: () => Promise<void>) {
+export function createOperationHistoryRepository(database: () => D1Database, initialize: () => Promise<void>): OperationHistoryRepositoryPort {
   return {
     initialize,
     async hasActiveItem(farmId: string, itemId: string) {
