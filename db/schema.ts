@@ -942,3 +942,29 @@ export const assets = sqliteTable(
   },
   (table) => [index('idx_assets_observation').on(table.observationId)],
 );
+
+// Prepared only. 0021 also installs the reference guards and verification view.
+export const mediaUploads = sqliteTable('media_uploads', {
+  sessionId: text('session_id').primaryKey(), farmId: text('farm_id').notNull(),
+  memberId: text('member_id').notNull(), operation: text('operation').notNull(),
+  requestKey: text('request_key').notNull(), fingerprint: text('fingerprint').notNull(),
+  fields: text('fields').notNull(), rgbId: text('rgb_id').notNull(), thermalId: text('thermal_id'),
+  rgbKey: text('rgb_key').notNull().unique(), thermalKey: text('thermal_key').unique(),
+  state: text('state').notNull(), rgbVersion: text('rgb_version'), thermalVersion: text('thermal_version'),
+  createdAt: text('created_at').notNull(),
+}, t => [
+  uniqueIndex('media_active_request').on(t.farmId,t.memberId,t.operation,t.requestKey).where(sql`${t.state} <> 'FENCED'`),
+  index('media_request_history').on(t.farmId,t.memberId,t.operation,t.requestKey),
+  check('media_state',sql`${t.state} IN ('OPEN','COMMITTED','FENCED')`),
+]);
+export const mediaCommits = sqliteTable('media_commits', { sessionId: text('session_id').primaryKey() });
+
+// 0022 keeps immutable ownership even after a synthetic cleanup receipt.
+export const mediaRetirements = sqliteTable('media_retirements', {
+  objectKey: text('object_key').primaryKey(), sessionId: text('session_id').notNull().references(() => mediaUploads.sessionId),
+  version: text('version'), state: text('state').notNull(),
+}, t => [
+  index('media_retired_session').on(t.sessionId,t.state),
+  check('media_retirement_state',sql`${t.state} IN ('HELD','READY','DONE')`),
+  check('media_retirement_version',sql`${t.state}='HELD' OR length(coalesce(${t.version},''))>0`),
+]);

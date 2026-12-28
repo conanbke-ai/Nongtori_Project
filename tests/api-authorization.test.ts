@@ -1,3 +1,4 @@
+import { checkReclamation } from './support/media-reclamation';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -110,7 +111,7 @@ const storedObjects = new Map<string, unknown>();
 const testEnv = {
   DB: db,
   FILES: {
-    async put(key: string, value: unknown) { storedObjects.set(key, value); },
+    async put(key: string, value: unknown) { storedObjects.set(key, value); return { key, version: 'original:' + key }; },
     async delete(key: string) { storedObjects.delete(key); },
   },
   FORECAST_WORKER_TOKEN: 'forecast-secret',
@@ -1121,6 +1122,7 @@ test('authorized scouting routes persist observation, review, correction, action
 
 test('paired video storage failure cleans up delayed sibling puts and permits a clean retry', async () => {
   const originalFiles = testEnv.FILES;
+  let predecessor = '';
   for (const failedModality of ['THERMAL_VIDEO', 'RGB_VIDEO']) {
     const objects = new Map<string, unknown>();
     let release!: () => void;
@@ -1135,19 +1137,29 @@ test('paired video storage failure cleans up delayed sibling puts and permits a 
         if (fail && key.includes(failedModality)) throw new Error('TEST_ONLY video storage failure');
         if (fail) await delayed;
         objects.set(key, value);
+        return { key, version: 'original:' + key };
       },
       async delete(key: string) { objects.delete(key); },
     };
     const sessionsBefore = count('capture_sessions');
     const videosBefore = count('video_assets');
-    const submit = () => {
+    const submit = (separate = true) => {
       const body = new FormData();
       body.set('farmId', 'farm-a'); body.set('zoneId', 'zone-a'); body.set('itemId', 'item-a');
+      body.set('requestId', 'synthetic-paired-' + failedModality);
+      if (separate && predecessor) {
+        body.set('mediaAction', 'new');
+        body.set('mediaAttempt', predecessor);
+      }
       body.set('rgbVideo', new File(['RGB_TEST_ONLY'], 'rgb.mp4', { type: 'video/mp4' }));
       body.set('thermalVideo', new File(['THERMAL_TEST_ONLY'], 'thermal.mp4', { type: 'video/mp4' }));
       return videoUpload.POST(authenticatedRequest('worker-a', 'https://nongtori.test/api/video-upload', { method: 'POST', body }));
     };
     try {
+      if (predecessor) {
+        assert.equal((await submit(false)).status, 409);
+        assert.equal(puts, 0);
+      }
       const pending = submit();
       await started;
       await new Promise(resolve => setImmediate(resolve));
@@ -1155,6 +1167,9 @@ test('paired video storage failure cleans up delayed sibling puts and permits a 
       const failed = await pending;
       assert.equal(failed.status, 400);
       await new Promise(resolve => setImmediate(resolve));
+      assert.equal((await failed.json() as { code: string }).code, 'MEDIA_FENCED');
+      assert.equal(objects.size, 1);
+      await checkReclamation(sqlite, objects, [...objects.keys()]);
       assert.equal(objects.size, 0, `${failedModality}: late sibling must not survive cleanup`);
       assert.equal(count('capture_sessions'), sessionsBefore);
       assert.equal(count('video_assets'), videosBefore);
@@ -1162,6 +1177,7 @@ test('paired video storage failure cleans up delayed sibling puts and permits a 
       const retry = await submit();
       assert.equal(retry.status, 201);
       const result = await retry.json() as { sessionId: string; processingStatus: string; pairedModalities: string[] };
+      predecessor = result.sessionId;
       assert.equal(result.processingStatus, 'UPLOADED_AWAITING_FRAME_EXTRACTION');
       assert.deepEqual(result.pairedModalities, ['RGB_VIDEO', 'THERMAL_VIDEO']);
       assert.equal(objects.size, 2);
