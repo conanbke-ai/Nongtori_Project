@@ -1272,3 +1272,49 @@ for (const missing of ['email', 'subject'] as const) {
     }
   });
 }
+
+test('farm structure GET nests only visible rows in display order and preserves the setup contract', async () => {
+  const { GET } = await import('../app/api/farm-structure/route');
+  const url = 'https://nongtori.test/api/farm-structure';
+  sqlite.exec('SAVEPOINT structure_rows');
+  try {
+    for (const [code, name, order, status] of [
+      ['late', 'Alpha', 2, 'ACTIVE'], ['early', 'Zulu', 1, 'ACTIVE'], ['hidden', 'Hidden', 0, 'ARCHIVED'],
+    ] as const) {
+      const row = { code, name, display_order: order, status };
+      insert('houses', { ...row, id: code, farm_id: 'farm-a' });
+      insert('beds', { ...row, id: code, house_id: 'house-a' });
+      insert('zones', { ...row, id: code, bed_id: 'bed-a' });
+      insert('cameras', { id: code, farm_id: 'farm-a', code, name, status, camera_type: 'RGB', source_type: 'ROBOT' });
+      insert('cultivars', { code, display_name_ko: name, operational_status: 'ACTIVE' });
+      insert('farm_cultivars', { id: code, farm_id: 'farm-a', cultivar_code: code, status });
+    }
+    const response = await GET(authenticatedRequest('worker-a', url));
+    assert.equal(response.status, 200);
+    const body = await response.json() as {
+      setupRequired: boolean; inputPolicy: string;
+      farms: {
+        id: string; cultivars: { code: string }[]; cameras: { id: string }[];
+        houses: { id: string; beds: { id: string; zones: { id: string }[] }[] }[];
+      }[];
+    };
+    assert.equal(body.setupRequired, false);
+    assert.equal(body.inputPolicy, 'VENDOR_CONFIGURES_STRUCTURE_USERS_NEVER_TYPE_INTERNAL_IDS');
+    const ids = (rows: { id: string }[]) => rows.map(row => row.id);
+    assert.deepEqual(ids(body.farms), ['farm-a']);
+    const [farm] = body.farms;
+    assert.deepEqual(farm.cultivars, [
+      { code: 'late', name: 'Alpha', status: 'ACTIVE' },
+      { code: 'early', name: 'Zulu', status: 'ACTIVE' },
+    ]);
+    assert.deepEqual(ids(farm.cameras), ['late', 'early']);
+    assert.deepEqual(ids(farm.houses), ['house-a', 'early', 'late']);
+    const [house] = farm.houses;
+    assert.deepEqual(ids(house.beds), ['bed-a', 'early', 'late']);
+    assert.deepEqual(ids(house.beds[0].zones), ['zone-a', 'early', 'late']);
+    assert.deepEqual(farm.houses[1].beds, []);
+    assert.deepEqual(await (await GET(new Request(url))).json(), { farms: [], setupRequired: true });
+  } finally {
+    sqlite.exec('ROLLBACK TO structure_rows; RELEASE structure_rows');
+  }
+});
