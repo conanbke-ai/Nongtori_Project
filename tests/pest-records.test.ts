@@ -1,3 +1,4 @@
+import { checkReclamation } from './support/media-reclamation';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -27,7 +28,7 @@ const db = { prepare, async batch(statements: ReturnType<typeof prepare>[]) {
 } } as unknown as D1Database;
 const objects = new Map<string, unknown>();
 (globalThis as unknown as { nongtoriTestEnv: unknown }).nongtoriTestEnv = {
-  DB: db, FILES: { async put(key: string, body: unknown) { objects.set(key, body); }, async delete(key: string) { objects.delete(key); } },
+  DB: db, FILES: { async put(key: string, body: unknown) { objects.set(key, body); return { key, version: 'original:' + key }; }, async delete(key: string) { objects.delete(key); } },
 };
 const { ensureSchema } = await import('../db');
 await ensureSchema();
@@ -84,6 +85,7 @@ test('paired photo failure waits for the delayed sibling upload before cleanup a
       if (fail && key.includes('LEAF_THERMAL')) throw new Error('TEST_ONLY thermal storage failure');
       if (fail) await delayed;
       isolatedObjects.set(key, body);
+      return { key, version: 'original:' + key };
     },
     async delete(key: string) { isolatedObjects.delete(key); },
   };
@@ -106,6 +108,8 @@ test('paired photo failure waits for the delayed sibling upload before cleanup a
     release();
     assert.equal((await pending).status, 400);
     await new Promise(resolve => setImmediate(resolve));
+    assert.equal(isolatedObjects.size, 1);
+    await checkReclamation(sqlite, isolatedObjects, [...isolatedObjects.keys()]);
     assert.equal(isolatedObjects.size, 0, 'late upload must not survive failure cleanup');
     assert.equal(Number(sqlite.prepare('SELECT COUNT(*) AS n FROM capture_sessions').get()?.n), sessionsBefore);
     assert.equal(Number(sqlite.prepare('SELECT COUNT(*) AS n FROM capture_assets').get()?.n), assetsBefore);
@@ -124,8 +128,9 @@ test('capture removes stored photos when the session and assets roll back togeth
   const baseline = { sessions: sessionCount(), assets: assetCount(), keys: [...objects.keys()] };
   const body = new FormData();
   body.set('farmId', 'test-a');
+  body.set('requestId', 'synthetic-rollback-request');
   body.set('pestCode', 'APHID');
-  body.set('rgbImage', new File(['RGB_TEST_ONLY'], 'rgb.png', { type: 'image/png' }));
+  body.set('rgbImage', new File(['RGB_ROLLBACK_TEST_ONLY'], 'rgb.png', { type: 'image/png' }));
   body.set('thermalImage', new File(['THERMAL_TEST_ONLY'], 'thermal.png', { type: 'image/png' }));
 
   sqlite.exec(`CREATE TEMP TRIGGER capture_asset_failure BEFORE INSERT ON capture_assets
@@ -135,7 +140,12 @@ test('capture removes stored photos when the session and assets roll back togeth
       method: 'POST', headers: { 'oai-authenticated-user-id': 'worker' }, body,
     }));
     assert.equal(response.status, 400);
-    assert.equal((await response.json() as { error: string }).error, 'TEST_ONLY capture asset write failure');
+    const failure = await response.json() as { code: string; error: string };
+    assert.equal(failure.code, 'MEDIA_FENCED');
+    assert.doesNotMatch(failure.error, /TEST_ONLY/);
+    const retired = [...objects.keys()].filter(key => !baseline.keys.includes(key));
+    assert.equal(retired.length, 2);
+    await checkReclamation(sqlite, objects, retired);
     assert.equal(sessionCount(), baseline.sessions);
     assert.equal(assetCount(), baseline.assets);
     assert.deepEqual([...objects.keys()], baseline.keys);

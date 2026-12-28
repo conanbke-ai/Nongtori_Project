@@ -18,15 +18,12 @@ export type VideoMetadata = {
 
 export type VideoFile = {
   modality: string;
-  file: Pick<File, 'name' | 'type' | 'stream'>;
+  file: File;
 };
 
 export type VideoUpload = VideoFile & { id: string; key: string };
 
-export interface VideoStoragePort {
-  put(sessionId: string, asset: VideoUpload): Promise<void>;
-  delete(key: string): Promise<void>;
-}
+export type VideoStoragePort = import('./media-upload').MediaStorage;
 
 export interface VideoSessionRepositoryPort {
   initialize(): Promise<void>;
@@ -46,6 +43,7 @@ export interface VideoSessionRepositoryPort {
     videos: (VideoMetadata & { id: string })[];
   }): Promise<void>;
   saveUpload(input: {
+    claim: import('./media-upload').Claim;
     sessionId: string;
     farmId: string;
     itemId: string;

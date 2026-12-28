@@ -1,3 +1,5 @@
+import { mediaKey } from '../domain/media-key';
+import { historicalReceipt, saveMedia, type MediaLedger } from './media-upload';
 import type { VideoFile, VideoMetadata, VideoSessionRepositoryPort, VideoStoragePort } from './video-session-repository-port';
 
 type VideoAccess = {
@@ -50,42 +52,44 @@ function resolveVideoExtension(name: string) {
 export async function uploadSessionVideos(
   repository: VideoSessionRepositoryPort,
   storage: VideoStoragePort,
-  input: VideoAccess & { itemId: string; zoneId: string; files: VideoFile[] },
+  ledger: MediaLedger,
+  input: { farmId: string; itemId: string; zoneId: string; files: VideoFile[]; requestId: string | null; action: string; attempt: string;
+    uploadMember: () => Promise<string | null> },
 ) {
-  const denied = await checkVideoAccess(repository, input);
-  if (denied) return denied;
+  await repository.initialize();
+  if (!await repository.hasActiveFarm(input.farmId)) return { kind: 'missing-farm' } as const;
+  const memberId = await input.uploadMember();
+  if (!memberId) return { kind: 'forbidden' } as const;
 
   const { farmId, itemId, zoneId, files } = input;
-  if (itemId && !await repository.hasActiveItem(farmId, itemId)) return { kind: 'invalid-item' } as const;
-  const location = await repository.findLocation(farmId, zoneId);
-  if (!location) return { kind: 'invalid-location' } as const;
+  const validItem = !itemId || await repository.hasActiveItem(farmId, itemId);
+  const location = validItem ? await repository.findLocation(farmId, zoneId) : null;
+  const details = {
+    pairedModalities: files.map(file => file.modality),
+    analysisScope: ['FRUIT_RIPENESS_GRADE', 'MITE_RGB_SCREENING', ...(files.length === 2 ? ['MITE_THERMAL_PRIMARY'] : [])],
+  };
+  if (!location) {
+    const receipt = await historicalReceipt(ledger, {
+      ...input, memberId, operation: 'video', target: zoneId,
+    }).catch(() => null);
+    if (receipt) return { ...receipt, ...details };
+    if (!validItem) return { kind: 'invalid-item' } as const;
+    return { kind: 'invalid-location' } as const;
+  }
 
   const sessionId = crypto.randomUUID();
   const now = new Date().toISOString();
   const assets = files.map(({ file, modality }) => ({
     id: crypto.randomUUID(), file, modality,
-    key: `video-import/${farmId}/${sessionId}/${modality}-${crypto.randomUUID()}.${resolveVideoExtension(file.name)}`,
+    key: mediaKey('video', sessionId, modality, resolveVideoExtension(file.name)),
   }));
-  async function removeUploadedFiles() {
-    await Promise.all(assets.map(({ key }) => storage.delete(key).catch(() => undefined)));
-  }
+  const result = await saveMedia(ledger, storage, {
+    sessionId, farmId, memberId, operation: 'video', assets, requestId: input.requestId,
+    fields: [itemId, location.house_id, location.bed_id, zoneId],
+    action: input.action, attempt: input.attempt,
+    commit: claim => repository.saveUpload({ claim, sessionId, farmId, itemId, location, now, assets }),
+  });
+  if (result.kind !== 'uploaded') return result;
 
-  try {
-    // Finish every put before cleanup so a delayed sibling cannot recreate an orphan.
-    const uploads = await Promise.allSettled(assets.map(async (asset) => storage.put(sessionId, asset)));
-    const failedUpload = uploads.find((upload) => upload.status === 'rejected');
-    if (failedUpload?.status === 'rejected') throw failedUpload.reason;
-    await repository.saveUpload({ sessionId, farmId, itemId, location, now, assets });
-  } catch (error) {
-    await removeUploadedFiles();
-    throw error;
-  }
-
-  return {
-    kind: 'uploaded',
-    removeUploadedFiles,
-    sessionId,
-    pairedModalities: assets.map((asset) => asset.modality),
-    analysisScope: ['FRUIT_RIPENESS_GRADE', 'MITE_RGB_SCREENING', ...(assets.length === 2 ? ['MITE_THERMAL_PRIMARY'] : [])],
-  } as const;
+  return { ...result, ...details } as const;
 }

@@ -1,3 +1,4 @@
+import { commitMedia } from './media-ledger';
 import { ensureSchema } from '@/db';
 import { env } from 'cloudflare:workers';
 import type { CameraLocation, VideoLocation, VideoSessionRepositoryPort } from '../application/video-session-repository-port';
@@ -65,7 +66,7 @@ export const videoSessionRepository: VideoSessionRepositoryPort = {
     await env.DB.batch(statements);
   },
 
-  async saveUpload({ sessionId, farmId, itemId, location, now, assets }) {
+  async saveUpload({ claim, sessionId, farmId, itemId, location, now, assets }) {
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO capture_sessions(
         id, farm_id, camera_id, item_id, house_id, bed_id, zone_id, capture_mode,
@@ -79,6 +80,7 @@ export const videoSessionRepository: VideoSessionRepositoryPort = {
       ) VALUES (?, ?, NULL, ?, ?, ?, NULL, NULL, NULL, NULL,
         'UPLOADED_AWAITING_FRAME_EXTRACTION', ?)`)
         .bind(asset.id, sessionId, asset.modality, asset.key, asset.file.name, now)),
+      ...commitMedia(claim),
     ]);
   },
 };
