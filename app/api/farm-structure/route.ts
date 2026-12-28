@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { NextResponse } from 'next/server';
 import { ensureSchema } from '@/db';
-import { getAccessibleFarms } from '@/app/api/_lib/farm-access';
+import { listAccessibleFarms } from '@/app/api/_lib/farm-access';
 
 export const runtime = 'edge';
 
@@ -17,7 +17,7 @@ type CameraRow = {
 
 export async function GET(request: Request) {
   await ensureSchema();
-  const accessibleFarms = await getAccessibleFarms(request);
+  const accessibleFarms = await listAccessibleFarms(request);
   if (accessibleFarms.length === 0) return NextResponse.json({ farms: [], setupRequired: true });
   const placeholders = accessibleFarms.map(() => '?').join(',');
   const [farms, cultivars, houses, beds, zones, cameras] = await Promise.all([

@@ -151,7 +151,8 @@ function memberFromRow(row: FarmMemberRow): FarmMember {
 export async function getFarmMember(request: Request, farmId: string): Promise<FarmMember | null> {
   const identity = requestIdentity(request);
   if (!identity.userId && !identity.email) return null;
-  const scopedSubject = scopedIdentitySubject(farmId, identity.userId);
+  const subject = identity.userId || null;
+  const scopedSubject = scopedIdentitySubject(farmId, identity.userId) || null;
   const member = await env.DB.prepare(`SELECT id, farm_id, login_id, identity_subject, email,
       display_name, phone, preferred_language, role
     FROM farm_members
@@ -159,7 +160,7 @@ export async function getFarmMember(request: Request, farmId: string): Promise<F
       AND ((identity_provider = 'SITES' AND identity_subject IN (?, ?))
         OR (email IS NOT NULL AND lower(email) = ?))
     ORDER BY CASE WHEN identity_subject = ? THEN 0 WHEN identity_subject = ? THEN 1 ELSE 2 END LIMIT 1`)
-    .bind(farmId, scopedSubject, identity.userId, identity.email, scopedSubject, identity.userId)
+    .bind(farmId, scopedSubject, subject, identity.email || null, scopedSubject, subject)
     .first<FarmMemberRow>();
   return member ? memberFromRow(member) : null;
 }

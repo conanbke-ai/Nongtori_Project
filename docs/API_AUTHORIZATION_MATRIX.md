@@ -62,7 +62,7 @@
 ## Hostname-independent authentication boundary
 
 - Farm identity는 Sites가 전달한 identity header와 활성 `farm_members` row의 일치로만 성립한다. loopback hostname은 첫 구성원 선택이나 synthetic ADMIN을 만들지 않는다.
-- Dashboard farm selection은 공통 `getAccessibleFarms`를 사용하므로 별도의 localhost 전체-farm query가 없다.
+- Dashboard farm selection은 공통 `listAccessibleFarms`를 사용하므로 별도의 localhost 전체-farm query가 없다.
 - Forecast, notification, robot-ingest, vendor import는 공통 service-token decision을 사용하고 hostname을 입력으로 받지 않는다. 각 route의 기존 missing-token `401`/`503` 계약은 유지한다.
 - 신뢰 가능한 client/network marker가 없으므로 production 코드에 local-preview auth flag나 test-only 우회를 추가하지 않았다. local preview도 Sites identity와 실제 membership 또는 정상 service token이 필요하다.
 - 설치된 production 경로의 정적 검토에서는 Cloudflare router와 vinext가 `request.url`을 보존한다. 운영 원격 ADMIN 우회는 입증되지 않았으며, OpenAI hosting upstream/live behavior는 계속 `NOT_RUN`이다.

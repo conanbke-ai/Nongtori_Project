@@ -496,14 +496,47 @@ test('missing service-token bindings fail closed before writes or external deliv
   assert.equal(count('notification_outbox'), outboxCount);
 });
 
+test('farm structure lists distinct active farms by scoped subject or normalized email in name order', async () => {
+  const { GET } = await import('../app/api/farm-structure/route');
+  const url = 'https://nongtori.test/api/farm-structure';
+  sqlite.exec('SAVEPOINT farm_access');
+  try {
+    sqlite.exec("UPDATE farms SET name='zulu' WHERE id='farm-a'");
+    insert('farm_members', {
+      id: 'shared', login_id: 'shared', farm_id: 'farm-b', identity_provider: 'SITES',
+      identity_subject: 'farm-b:worker-a', status: 'ACTIVE', role: 'WORKER',
+    });
+    sqlite.exec("UPDATE farm_members SET email='Shared@Example.test' WHERE id='owner-b'");
+    const request = new Request(url, { headers: {
+      'oai-authenticated-user-id': 'worker-a', 'oai-authenticated-user-email': 'SHARED@example.test',
+    } });
+    const response = await GET(request);
+    assert.equal(response.status, 200);
+    const body = await response.json() as { farms: { id: string }[]; setupRequired: boolean };
+    assert.deepEqual(body.farms.map(farm => farm.id), ['farm-b', 'farm-a']);
+    assert.equal(body.setupRequired, false);
+    assert.deepEqual((await farmAccess.listAccessibleFarms(request)).map(farm => farm.id), ['farm-b', 'farm-a']);
+    const subject = authenticatedRequest('worker-a', url);
+    assert.deepEqual((await farmAccess.listAccessibleFarms(subject)).map(farm => farm.id), ['farm-b', 'farm-a']);
+    sqlite.exec("UPDATE farm_members SET status='INACTIVE' WHERE id='shared'");
+    assert.deepEqual((await farmAccess.listAccessibleFarms(subject)).map(farm => farm.id), ['farm-a']);
+    const email = new Request(url, { headers: { 'oai-authenticated-user-email': 'SHARED@example.test' } });
+    assert.deepEqual((await farmAccess.listAccessibleFarms(email)).map(farm => farm.id), ['farm-b']);
+    sqlite.exec("UPDATE farms SET status='ARCHIVED' WHERE id='farm-b'");
+    assert.deepEqual(await (await GET(email)).json(), { farms: [], setupRequired: true });
+  } finally {
+    sqlite.exec('ROLLBACK TO farm_access; RELEASE farm_access');
+  }
+});
+
 test('loopback URLs require real identity and preserve farm scope', async () => {
-  const remoteAnonymous = await farmAccess.getAccessibleFarms(
+  const remoteAnonymous = await farmAccess.listAccessibleFarms(
     new Request('https://nongtori.test/api/farmer-dashboard'),
   );
   assert.deepEqual(remoteAnonymous, []);
   for (const origin of ['http://localhost', 'http://127.0.0.1']) {
     const anonymous = new Request(`${origin}/api/farmer-dashboard`);
-    assert.deepEqual(await farmAccess.getAccessibleFarms(anonymous), []);
+    assert.deepEqual(await farmAccess.listAccessibleFarms(anonymous), []);
     assert.equal(await farmAuth.getFarmMember(anonymous, 'farm-a'), null);
   }
 
@@ -511,7 +544,7 @@ test('loopback URLs require real identity and preserve farm scope', async () => 
     'owner-a',
     'http://localhost/api/farmer-dashboard',
   );
-  assert.deepEqual((await farmAccess.getAccessibleFarms(localOwner)).map((farm) => farm.id), ['farm-a']);
+  assert.deepEqual((await farmAccess.listAccessibleFarms(localOwner)).map((farm) => farm.id), ['farm-a']);
   assert.equal((await farmAuth.getFarmMember(localOwner, 'farm-a'))?.id, 'owner-a');
   assert.equal(await farmAuth.getFarmMember(localOwner, 'farm-b'), null);
 
@@ -543,7 +576,7 @@ test('request host and proxy headers never grant farm or worker authorization', 
     }),
   ];
   for (const request of requests) {
-    assert.deepEqual(await farmAccess.getAccessibleFarms(request), []);
+    assert.deepEqual(await farmAccess.listAccessibleFarms(request), []);
     assert.equal(await farmAuth.getFarmMember(request, 'farm-a'), null);
   }
   assert.equal((await forecastWorker.POST(loopbackRequest('forecast-worker', 'POST'))).status, 401);
@@ -568,6 +601,8 @@ test('authorization sources do not derive trust from loopback hostnames', () => 
   for (const file of [
     'app/lib/farm-auth.ts',
     'app/api/_lib/farm-access.ts',
+    'app/features/farms/application/farm-access-service.ts',
+    'app/features/farms/infrastructure/farm-access-repository.ts',
     'app/api/_lib/service-token-auth.ts',
     'app/api/farmer-dashboard/route.ts',
     'app/api/forecast-worker/route.ts',
@@ -1192,3 +1227,48 @@ test('paired video storage failure cleans up delayed sibling puts and permits a 
     } finally { release(); testEnv.FILES = originalFiles; }
   }
 });
+
+for (const missing of ['email', 'subject'] as const) {
+  test(`missing ${missing} cannot match an empty farm credential`, async () => {
+    const structure = await import('../app/api/farm-structure/route');
+    const history = await import('../app/api/operation-history/route');
+    sqlite.exec('SAVEPOINT empty_credential');
+    try {
+      insert('farm_members', {
+        id: 'empty-owner', farm_id: 'farm-a', login_id: 'empty-owner', identity_provider: 'SITES',
+        identity_subject: missing === 'subject' ? '' : 'other-owner',
+        email: missing === 'email' ? '' : 'other@example.test',
+        role: 'OWNER', status: 'ACTIVE', display_name: 'Private owner',
+      });
+      insert('capture_sessions', {
+        id: 'private-session', farm_id: 'farm-a', source_type: 'VIDEO_IMPORT',
+        capture_mode: 'VIDEO', processing_status: 'REGISTERED', started_at: stamp, created_at: stamp,
+      });
+      const headers = new Headers();
+      if (missing === 'email') headers.set('oai-authenticated-user-id', 'outsider');
+      else headers.set('oai-authenticated-user-email', 'outsider@example.test');
+      const request = (path: string) => new Request(`https://example.test/api/${path}?farmId=farm-a`, { headers });
+      const farms = await structure.GET(request('farm-structure'));
+      const dashboard = await farmerDashboard.GET(request('farmer-dashboard'));
+      const records = await history.GET(request('operation-history'));
+      const videos = await videoSessions.GET(request('video-sessions'));
+      assert.deepEqual([farms.status, dashboard.status, records.status, videos.status], [200, 200, 403, 200]);
+      assert.deepEqual((await farms.json() as { farms: unknown[] }).farms, []);
+      const summary = await dashboard.json() as {
+        farms: unknown[]; selectedFarm: unknown; account: { memberId: string | null; permissions: Record<string, boolean> };
+      };
+      assert.deepEqual(summary.farms, []);
+      assert.equal(summary.selectedFarm, null);
+      assert.equal(summary.account.memberId, null);
+      assert.ok(Object.values(summary.account.permissions).every(value => value === false));
+      assert.deepEqual(await records.json(), { error: '조회할 수 없는 농장입니다.' });
+      assert.deepEqual((await videos.json() as { sessions: unknown[] }).sessions, []);
+      assert.equal(await farmAuth.getFarmMember(request('farmer-dashboard'), 'farm-a'), null);
+      headers.set(missing === 'email' ? 'oai-authenticated-user-id' : 'oai-authenticated-user-email',
+        missing === 'email' ? 'other-owner' : 'OTHER@example.test');
+      assert.equal((await farmAuth.getFarmMember(request('farmer-dashboard'), 'farm-a'))?.id, 'empty-owner');
+    } finally {
+      sqlite.exec('ROLLBACK TO empty_credential; RELEASE empty_credential');
+    }
+  });
+}

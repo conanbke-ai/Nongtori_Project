@@ -8,7 +8,7 @@ import {
   publicSnapshotName,
   requestIdentity,
 } from '@/app/lib/farm-auth';
-import { getAccessibleFarms } from '@/app/api/_lib/farm-access';
+import { listAccessibleFarms } from '@/app/api/_lib/farm-access';
 import { pestTargets, findPestTarget } from '@/app/features/pests/domain/catalog';
 import { PestRepository } from '@/app/features/pests/infrastructure/pest-repository';
 import { loadPestDashboard } from '@/app/features/pests/application/pest-service';
@@ -46,7 +46,7 @@ export async function GET(request: Request) {
   const pestCode = url.searchParams.get('pestCode')?.trim() ?? '';
   if (pestCode && !findPestTarget(pestCode)) return NextResponse.json({ error: '병해충 종류를 확인해 주세요.' }, { status: 422 });
 
-  const farms = await getAccessibleFarms(request);
+  const farms = await listAccessibleFarms(request);
   const selectedFarm = requestedFarmId
     ? farms.find((farm) => farm.id === requestedFarmId)
     : farms[0];

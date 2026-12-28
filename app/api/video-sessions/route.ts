@@ -2,7 +2,7 @@ import { videoSessionRepository } from '@/app/features/records/infrastructure/vi
 import { listVideoSessions, registerVideoSession } from '@/app/features/records/application/video-session-service';
 import { NextResponse } from 'next/server';
 import { hasFarmPermission } from '@/app/lib/farm-auth';
-import { getAccessibleFarms } from '@/app/api/_lib/farm-access';
+import { listAccessibleFarms } from '@/app/api/_lib/farm-access';
 
 export const runtime = 'edge';
 
@@ -18,7 +18,7 @@ function limitedText(value: unknown, name: string, required = false) {
 
 export async function GET(request: Request) {
   const sessions = await listVideoSessions(videoSessionRepository, async () => {
-    const farms = await getAccessibleFarms(request);
+    const farms = await listAccessibleFarms(request);
     return farms.map((farm) => farm.id);
   });
   return NextResponse.json({ sessions });

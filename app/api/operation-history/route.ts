@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { loadOperationHistory, type OperationHistoryInput } from '@/app/features/records/application/operation-history-service';
 import { operationHistoryRepository } from '@/app/features/records/infrastructure/operation-history-repository';
-import { getAccessibleFarms } from '@/app/api/_lib/farm-access';
+import { listAccessibleFarms } from '@/app/api/_lib/farm-access';
 
 export const runtime = 'edge';
 
@@ -10,7 +10,7 @@ const statuses = new Set(['REGISTERED', 'PROCESSING', 'COMPLETED', 'FAILED', 'UP
 
 async function readQuery(request: Request): Promise<OperationHistoryInput> {
   const url = new URL(request.url);
-  const farms = await getAccessibleFarms(request);
+  const farms = await listAccessibleFarms(request);
   const farmId = url.searchParams.get('farmId')?.trim() ?? farms[0]?.id ?? '';
   if (!farms.some((farm) => farm.id === farmId)) {
     return { kind: 'forbidden' };
