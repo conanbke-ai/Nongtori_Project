@@ -1,13 +1,19 @@
 // Synthetic read-only binding. Real GET and farm identity queries run, but
 // bootstrap and pest aggregate loading are explicitly stubbed. No real DB/DDL.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, afterEach, test } from 'node:test';
 import { registerHooks } from 'node:module';
 import { testIdentityProvider } from './support/test-identity-provider';
 
+const previousEnv = Object.getOwnPropertyDescriptor(globalThis, 'nongtoriTestEnv');
+const previousBootstrap = Object.getOwnPropertyDescriptor(globalThis, 'memberIdentityBootstrap');
+afterEach(() => {
+  if (previousEnv) Object.defineProperty(globalThis, 'nongtoriTestEnv', previousEnv);
+  else assert.ok(Reflect.deleteProperty(globalThis, 'nongtoriTestEnv'));
+});
 let bootstraps = 0;
 Object.defineProperty(globalThis, 'memberIdentityBootstrap', { configurable: true, value: () => { bootstraps++; } });
-registerHooks({
+const hooks = registerHooks({
   resolve(specifier, context, next) {
     if (context.parentURL?.endsWith('/farms/infrastructure/farmer-dashboard-repository.ts')) {
       if (specifier === '@/db') return { url: 'test:member-bootstrap', shortCircuit: true };
@@ -23,17 +29,26 @@ registerHooks({
     return next(url, context);
   },
 });
+after(() => {
+  hooks.deregister();
+  if (previousBootstrap) Object.defineProperty(globalThis, 'memberIdentityBootstrap', previousBootstrap);
+  else assert.ok(Reflect.deleteProperty(globalThis, 'memberIdentityBootstrap'));
+});
 const { GET } = await import('../app/api/farmer-dashboard/route');
 
 function fixture(role: 'ADMIN' | 'OWNER' | 'WORKER' = 'WORKER') {
   let active = true, visible = true;
   const queries: string[] = [];
-  const db = { prepare(sql: string) {
+  function prepare(sql: string) {
     queries.push(sql); let args: unknown[] = [];
     const isIdentity = () => args.some(arg => arg === 'worker-a' || arg === 'farm-a:worker-a');
     return {
       bind(...values: unknown[]) { args = values; return this; },
       async all() {
+        if (/FROM (revenue_forecasts|forecast_jobs)/.test(sql)) {
+          assert.ok(isIdentity() && args.includes('SYNTHETIC_DB_MEMBER_ID'));
+          return { results: [{ id: null }] };
+        }
         if (sql.includes('FROM farms f JOIN farm_members')) return { results: visible && active && isIdentity() ? [{ id: 'farm-a', name: 'SYNTHETIC_A', timezone: 'UTC' }] : [] };
         return { results: [] };
       },
@@ -45,8 +60,15 @@ function fixture(role: 'ADMIN' | 'OWNER' | 'WORKER' = 'WORKER') {
         return { count: 0 };
       },
     };
-  } };
-  (globalThis as unknown as { nongtoriTestEnv: unknown }).nongtoriTestEnv = { DB: db };
+  }
+  const db = {
+    prepare,
+    async batch(statements: ReturnType<typeof prepare>[]) {
+      assert.equal(statements.length, 2);
+      return Promise.all(statements.map(statement => statement.all()));
+    },
+  };
+  Object.defineProperty(globalThis, 'nongtoriTestEnv', { configurable: true, value: { DB: db } });
   return { queries, hide() { visible = false; }, revoke() { active = false; } };
 }
 test('dashboard exposes only the member ID returned by the actual ACTIVE farm membership resolver', async () => {

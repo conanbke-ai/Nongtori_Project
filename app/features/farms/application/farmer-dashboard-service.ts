@@ -45,10 +45,14 @@ export async function loadFarmerDashboard(deps: DashboardDependencies) {
   const profile = member.id ? await repository.getMemberProfile(member.id) : null;
   const dateFilter = /^\d{4}-\d{2}-\d{2}$/.test(localDate) ? localDate : new Date().toISOString().slice(0, 10);
   const activity = await repository.loadFarmActivity(selectedFarm.id, dateFilter);
-  const revenue = member.permissions.viewRevenue ? await repository.loadRevenue(selectedFarm.id) : null;
+  const revenue = member.permissions.viewRevenue && member.id
+    ? await repository.loadRevenue(selectedFarm.id, member.id, identity)
+    : null;
   const pests = await loadPestDashboard(deps.createPestRepository(), selectedFarm.id, pestCode, alertStatus, alertPage, alertLimit);
   return {
-    kind: 'ready', farms, identity, selectedFarm, member, profile, activity, revenue, pests,
+    kind: 'ready', farms, identity, selectedFarm, profile, activity, revenue, pests,
+    // Empty lists are authorized. A denied batch must also hide the forecast tab.
+    member: { ...member, permissions: { ...member.permissions, viewRevenue: Boolean(revenue) } },
     summary: {
       robotCount: activity.cameras.filter(camera => camera.source_type === 'ROBOT').length,
       todayRecordedSessions: activity.todayCount,

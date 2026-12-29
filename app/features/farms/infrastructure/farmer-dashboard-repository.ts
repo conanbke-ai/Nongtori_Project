@@ -1,4 +1,5 @@
 import { env } from 'cloudflare:workers';
+import { scopedIdentitySubject } from '@/app/lib/farm-auth';
 import { ensureSchema } from '@/db';
 import { PestRepository } from '@/app/features/pests/infrastructure/pest-repository';
 import type { DashboardProfile, FarmerDashboardRepositoryPort } from '../application/farmer-dashboard-repository-port';
@@ -93,22 +94,44 @@ export const farmerDashboardRepository: FarmerDashboardRepositoryPort = {
     };
   },
 
-  async loadRevenue(farmId) {
-    const [forecastResult, jobResult] = await Promise.all([
-      env.DB.prepare(`SELECT rf.id, rf.harvest_run_id, hr.item_id, hr.completed_at,
+  async loadRevenue(farmId, memberId, identity) {
+    const scoped = scopedIdentitySubject(farmId, identity.userId) || null;
+    const subject = identity.userId || null;
+    // Match getFarmMember's priority BEFORE checking the original member and role.
+    const access = `WITH current_member AS (
+        SELECT id, farm_id, role FROM farm_members
+        WHERE farm_id = ? AND status = 'ACTIVE'
+          AND ((identity_provider = 'SITES' AND identity_subject IN (?, ?))
+            OR (email IS NOT NULL AND lower(email) = ?))
+        ORDER BY CASE WHEN identity_subject = ? THEN 0 WHEN identity_subject = ? THEN 1 ELSE 2 END LIMIT 1
+      ), allowed AS MATERIALIZED (
+        SELECT m.farm_id FROM current_member m JOIN farms f ON f.id = m.farm_id
+        WHERE m.id = ? AND m.role IN ('OWNER', 'ADMIN') AND f.status = 'ACTIVE'
+      )`;
+    const args = [farmId, scoped, subject, identity.email || null, scoped, subject, memberId];
+    // One transaction. Each statement also gates its own rows. An authorized empty
+    // list has one NULL id from the LEFT JOIN, whereas denial returns no rows.
+    const [forecasts, jobs] = await env.DB.batch<Record<string, unknown>>([
+      env.DB.prepare(`${access}, forecasts AS (
+        SELECT rf.id, rf.harvest_run_id, hr.item_id, hr.completed_at,
           hr.harvested_count, hr.total_weight_g, rf.grade_breakdown_json,
           rf.estimated_gross_won, rf.estimated_cost_won, rf.estimated_net_won,
           rf.revenue_p10_won, rf.revenue_p90_won, rf.price_basis_date,
           rf.price_model_name, rf.price_model_version, rf.status, rf.generated_at
         FROM revenue_forecasts rf JOIN harvest_runs hr ON hr.id = rf.harvest_run_id
-        WHERE hr.farm_id = ? ORDER BY rf.generated_at DESC LIMIT 30`)
-        .bind(farmId).all(),
-      env.DB.prepare(`SELECT fj.id, fj.harvest_run_id, hr.item_id, fj.status, fj.created_at
+        WHERE hr.farm_id = (SELECT farm_id FROM allowed) ORDER BY rf.generated_at DESC LIMIT 30
+      ) SELECT forecasts.* FROM allowed LEFT JOIN forecasts ON 1 ORDER BY generated_at DESC`).bind(...args),
+      env.DB.prepare(`${access}, jobs AS (
+        SELECT fj.id, fj.harvest_run_id, hr.item_id, fj.status, fj.created_at
         FROM forecast_jobs fj JOIN harvest_runs hr ON hr.id = fj.harvest_run_id
-        WHERE hr.farm_id = ? AND fj.status IN ('PENDING', 'PROCESSING', 'FAILED')
-        ORDER BY fj.created_at DESC LIMIT 30`)
-        .bind(farmId).all(),
+        WHERE hr.farm_id = (SELECT farm_id FROM allowed) AND fj.status IN ('PENDING', 'PROCESSING', 'FAILED')
+        ORDER BY fj.created_at DESC LIMIT 30
+      ) SELECT jobs.* FROM allowed LEFT JOIN jobs ON 1 ORDER BY created_at DESC`).bind(...args),
     ]);
-    return { revenueForecasts: forecastResult.results, forecastJobs: jobResult.results };
+    if (!forecasts.results.length || !jobs.results.length) return null;
+    return {
+      revenueForecasts: forecasts.results.filter(row => row.id !== null),
+      forecastJobs: jobs.results.filter(row => row.id !== null),
+    };
   },
 };

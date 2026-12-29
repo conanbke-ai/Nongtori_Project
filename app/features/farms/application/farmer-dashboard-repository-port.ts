@@ -1,3 +1,5 @@
+import type { FarmAccessIdentity } from './farm-access-repository-port';
+
 export type DashboardProfile = {
   phone_verified_at: string | null;
   notifications_enabled: number | null;
@@ -19,8 +21,8 @@ export interface FarmerDashboardRepositoryPort {
     pendingCount: number;
     pendingByItem: { item_id: string | null; count: number }[];
   }>;
-  loadRevenue(farmId: string): Promise<{
+  loadRevenue(farmId: string, memberId: string, identity: FarmAccessIdentity): Promise<{
     revenueForecasts: DashboardRow[];
     forecastJobs: DashboardRow[];
-  }>;
+  } | null>;
 }
