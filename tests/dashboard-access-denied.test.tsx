@@ -604,3 +604,8 @@ for (const kind of ['CHECK', 'ACTION', 'CORRECTION', 'RESOLVE'] as const) for (c
     }, 'alerts', kind === 'CORRECTION' ? 2 : 1);
   });
 }
+
+test('FarmMiniChat GET isolates concurrent farms, permissions and the latest 50 messages', async () => {
+  const { checkFarmChatAccess } = await import('./support/farm-chat-access');
+  await checkFarmChatAccess();
+});

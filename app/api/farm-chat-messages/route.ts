@@ -8,29 +8,18 @@ import {
   publicSnapshotName,
   type FarmMember,
 } from '@/app/lib/farm-auth';
+import type { FarmChatMessageRow } from '@/app/features/farms/application/farm-chat-repository-port';
+import { loadFarmChatMessages } from '@/app/features/farms/application/farm-chat-service';
+import { farmChatRepository } from '@/app/features/farms/infrastructure/farm-chat-repository';
 import { detectSupportedLanguage } from '@/app/lib/detect-language';
 
 export const runtime = 'edge';
-
-type ChatMessageRow = {
-  id: string;
-  farm_id: string;
-  author_member_id: string | null;
-  author_name_snapshot: string;
-  author_role_snapshot: string;
-  author_account_snapshot: string;
-  language: string;
-  content: string;
-  status: string;
-  created_at: string;
-  updated_at: string;
-};
 
 function textValue(value: unknown) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function responseRow(row: ChatMessageRow, member: FarmMember) {
+function responseRow(row: FarmChatMessageRow, member: FarmMember) {
   const isMine = Boolean(member.id && row.author_member_id === member.id);
   const accountCode = publicMemberAccountCode({
     id: row.author_member_id,
@@ -64,27 +53,17 @@ async function memberFor(request: Request, farmId: string) {
 
 export async function GET(request: Request) {
   try {
-    await ensureSchema();
-    const farmId = textValue(new URL(request.url).searchParams.get('farmId'));
-    const member = await memberFor(request, farmId);
-    if (!member) {
+    const result = await loadFarmChatMessages(farmChatRepository, () => {
+      const farmId = textValue(new URL(request.url).searchParams.get('farmId'));
+      return memberFor(request, farmId);
+    });
+    if (!result) {
       return NextResponse.json({ error: '이 농장의 대화를 볼 권한이 없습니다.' }, { status: 403 });
     }
 
-    const rows = await env.DB.prepare(`SELECT * FROM (
-        SELECT id, farm_id, author_member_id, author_name_snapshot, author_role_snapshot,
-          author_account_snapshot, language, content, status, created_at, updated_at
-        FROM farm_chat_messages
-        WHERE farm_id = ? AND status = 'ACTIVE'
-        ORDER BY created_at DESC, id DESC
-        LIMIT 50
-      ) recent
-      ORDER BY created_at ASC, id ASC`)
-      .bind(farmId).all<ChatMessageRow>();
-
     return NextResponse.json({
-      rows: rows.results.map((row) => responseRow(row, member)),
-      limit: 50,
+      rows: result.rows.map((row) => responseRow(row, result.member)),
+      limit: result.limit,
     });
   } catch (error) {
     return NextResponse.json({
@@ -115,7 +94,7 @@ export async function POST(request: Request) {
     );
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    const row: ChatMessageRow = {
+    const row: FarmChatMessageRow = {
       id,
       farm_id: farmId,
       author_member_id: member.id,
@@ -167,7 +146,7 @@ export async function DELETE(request: Request) {
         language, content, status, created_at, updated_at
       FROM farm_chat_messages
       WHERE id = ? AND farm_id = ? LIMIT 1`)
-      .bind(messageId, farmId).first<ChatMessageRow>();
+      .bind(messageId, farmId).first<FarmChatMessageRow>();
     if (!existing || existing.status !== 'ACTIVE') {
       return NextResponse.json({ error: '삭제할 대화를 찾지 못했습니다.' }, { status: 404 });
     }
