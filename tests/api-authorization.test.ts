@@ -2,7 +2,7 @@ import { checkReclamation } from './support/media-reclamation';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import {
   FIXED_TEST_IDENTITIES,
@@ -72,6 +72,15 @@ function mutationHandlers() {
 }
 
 const sqlite = new DatabaseSync(':memory:');
+const previousEnv = Object.getOwnPropertyDescriptor(globalThis, 'nongtoriTestEnv');
+after(() => {
+  try {
+    if (previousEnv) Object.defineProperty(globalThis, 'nongtoriTestEnv', previousEnv);
+    else assert.ok(Reflect.deleteProperty(globalThis, 'nongtoriTestEnv'));
+  } finally {
+    sqlite.close();
+  }
+});
 sqlite.exec('PRAGMA foreign_keys = ON');
 for (const file of readdirSync('drizzle').filter((name) => name.endsWith('.sql') && name < '0014').sort()) {
   sqlite.exec(readFileSync(`drizzle/${file}`, 'utf8'));
@@ -121,7 +130,9 @@ const testEnv = {
   SMS_ALERT_URL: 'https://sms.invalid.test',
   VENDOR_IMPORT_TOKEN: 'vendor-secret',
 };
-(globalThis as unknown as { nongtoriTestEnv: unknown }).nongtoriTestEnv = testEnv;
+Object.defineProperty(globalThis, 'nongtoriTestEnv', previousEnv?.configurable === false
+  ? { value: testEnv }
+  : { value: testEnv, configurable: true, enumerable: true, writable: true });
 
 const { ensureSchema } = await import('../db');
 await ensureSchema();
