@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { isolatedTestDatabase } from './support/isolated-test-database';
 import type { WeightObservationRepositoryPort } from '../app/features/weight/application/weight-observation-repository-port';
 
 import {
@@ -10,46 +10,8 @@ import {
   type WeightObservation,
 } from '../app/features/weight/domain/weight-source';
 
-const sqlite = new DatabaseSync(':memory:');
+const { sqlite, db } = isolatedTestDatabase();
 sqlite.exec('PRAGMA foreign_keys = ON');
-
-function prepare(sql: string) {
-  const statement = () => sqlite.prepare(sql);
-  let args: (string | number | null)[] = [];
-  return {
-    bind(...values: (string | number | null)[]) { args = values; return this; },
-    async all<T>() { return { results: statement().all(...args) as T[], success: true, meta: {} }; },
-    async first<T>() { return (statement().get(...args) as T | undefined) ?? null; },
-    async run() {
-      const result = statement().run(...args);
-      return { success: true, meta: { changes: Number(result.changes) } };
-    },
-  };
-}
-
-const db = {
-  prepare,
-  async batch(statements: ReturnType<typeof prepare>[]) {
-    sqlite.exec('BEGIN');
-    try {
-      const results = [];
-      for (const statement of statements) results.push(await statement.run());
-      sqlite.exec('COMMIT');
-      return results;
-    } catch (error) {
-      sqlite.exec('ROLLBACK');
-      throw error;
-    }
-  },
-} as unknown as D1Database;
-
-(globalThis as unknown as { nongtoriTestEnv: unknown }).nongtoriTestEnv = {
-  DB: db,
-  FILES: {
-    async put() {},
-    async delete() {},
-  },
-};
 
 const { ensureSchema } = await import('../db');
 await ensureSchema();
@@ -185,6 +147,17 @@ test('observation validation separates measured and model provenance', () => {
   );
 });
 
+async function recordManualWeight() {
+  const saved = await weightsApi.POST(request('fruit-weights', 'POST', {
+    farmId: 'farm-a',
+    assessmentId: 'fruit-a',
+    weightG: 18.4,
+    measuredAt: '2026-10-02T01:00:00Z',
+  }));
+  assert.equal(saved.status, 201);
+  return saved;
+}
+
 test('public API records manual measurement but rejects source spoofing', async () => {
   const spoof = await weightsApi.POST(request('fruit-weights', 'POST', {
     farmId: 'farm-a',
@@ -194,13 +167,7 @@ test('public API records manual measurement but rejects source spoofing', async 
   }));
   assert.equal(spoof.status, 422);
 
-  const saved = await weightsApi.POST(request('fruit-weights', 'POST', {
-    farmId: 'farm-a',
-    assessmentId: 'fruit-a',
-    weightG: 18.4,
-    measuredAt: '2026-10-02T01:00:00Z',
-  }));
-  assert.equal(saved.status, 201);
+  const saved = await recordManualWeight();
   const savedJson = await saved.json() as {
     resolved: { source: string; weightG: number; provisionalWeightGrade: string };
   };
@@ -210,6 +177,7 @@ test('public API records manual measurement but rejects source spoofing', async 
 });
 
 test('internal sensor observation supersedes manual and vision without deleting history', async () => {
+  await recordManualWeight();
   const repository = new WeightObservationRepository(db);
   await appendVisionEstimatedWeight(repository, {
     farmId: 'farm-a',

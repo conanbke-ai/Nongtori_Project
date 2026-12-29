@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { isolatedTestDatabase } from './support/isolated-test-database';
 import { readFileSync, readdirSync } from 'node:fs';
 import { ScoutingRepository } from '../app/features/pests/infrastructure/scouting-repository';
 import { projectScoutingHistory } from '../app/features/pests/presentation/scouting-history-reader';
@@ -12,30 +12,11 @@ import {
   resolveScoutingCase,
 } from '../app/features/pests/application/scouting-service';
 
-const sqlite = new DatabaseSync(':memory:');
+const { sqlite, db } = isolatedTestDatabase();
 sqlite.exec('PRAGMA foreign_keys = ON');
 for (const file of readdirSync('drizzle').filter((name) => name.endsWith('.sql') && name < '0014').sort()) {
   sqlite.exec(readFileSync(`drizzle/${file}`, 'utf8'));
 }
-function prepare(sql: string) {
-  const statement = () => sqlite.prepare(sql);
-  let args: (string | number | null)[] = [];
-  return {
-    bind(...values: (string | number | null)[]) { args = values; return this; },
-    async all<T>() { return { results: statement().all(...args) as T[], success: true, meta: {} }; },
-    async first<T>() { return (statement().get(...args) as T | undefined) ?? null; },
-    async run() { const result = statement().run(...args); return { success: true, meta: { changes: Number(result.changes) } }; },
-  };
-}
-const db = { prepare, async batch(statements: ReturnType<typeof prepare>[]) {
-  sqlite.exec('BEGIN');
-  try { const results = []; for (const statement of statements) results.push(await statement.run()); sqlite.exec('COMMIT'); return results; }
-  catch (error) { sqlite.exec('ROLLBACK'); throw error; }
-} } as unknown as D1Database;
-(globalThis as unknown as { nongtoriTestEnv: unknown }).nongtoriTestEnv = {
-  DB: db,
-  FILES: { async put() {}, async delete() {} },
-};
 const { ensureSchema } = await import('../db');
 const { ensureScoutingRuntime } = await import('../db/scouting-runtime');
 await ensureSchema();
@@ -55,6 +36,10 @@ insert('houses', { id: 'house-h', farm_id: 'farm-hardening', code: 'H1', name: '
 insert('beds', { id: 'bed-h', house_id: 'house-h', code: 'B1', name: 'B1', status: 'ACTIVE', created_at: stamp, updated_at: stamp });
 insert('zones', { id: 'zone-h', bed_id: 'bed-h', code: 'Z1', name: 'Z1', status: 'ACTIVE', created_at: stamp, updated_at: stamp });
 insert('farm_members', { id: 'worker-h', farm_id: 'farm-hardening', login_id: 'worker-h', identity_provider: 'SITES', identity_subject: 'worker-h', role: 'WORKER', status: 'ACTIVE', display_name: 'worker', created_at: stamp, updated_at: stamp });
+
+// Keep the cached notification schema outside per-test rollbacks.
+const { ensureNotificationRuntime } = await import('../db/notification-runtime');
+await ensureNotificationRuntime();
 
 const repo = new ScoutingRepository(db);
 const baseSignals = {
@@ -78,11 +63,15 @@ test('fresh runtime bootstrap creates scouting v2 tables, policy and disables le
   assert.match(trigger.sql, /WHEN 0/);
 });
 
-test('field evidence corrects a mite-suspect case into the observed issue family', async () => {
-  const first = await processScoutingObservation(repo, {
+function seedObservation() {
+  return processScoutingObservation(repo, {
     farmId: 'farm-hardening', houseId: 'house-h', bedId: 'bed-h', zoneId: 'zone-h',
     observedAt: stamp, sourceType: 'FUSION', issueFamily: 'PEST', issueCode: 'SPIDER_MITE', signals: baseSignals,
   });
+}
+
+test('field evidence corrects a mite-suspect case into the observed issue family', async () => {
+  const first = await seedObservation();
   const check = await recordScoutingFieldCheck(repo, {
     farmId: 'farm-hardening', locationStateId: first.locationStateId, memberId: 'worker-h',
     evidenceCode: 'DISEASE_LIKE_EVIDENCE', checkedAt: '2026-09-16T09:10:00.000Z',
@@ -94,6 +83,7 @@ test('field evidence corrects a mite-suspect case into the observed issue family
 });
 
 test('field check correction is append-only and updates current interpretation', async () => {
+  await seedObservation();
   const location = sqlite.prepare("SELECT id FROM scouting_location_states WHERE farm_id='farm-hardening'").get() as { id: string };
   const check = await recordScoutingFieldCheck(repo, {
     farmId: 'farm-hardening', locationStateId: location.id, memberId: 'worker-h',
@@ -113,6 +103,7 @@ test('field check correction is append-only and updates current interpretation',
 });
 
 test('explicit resolve closes the episode and a later anomaly opens a linked recurrence case', async () => {
+  await seedObservation();
   const location = sqlite.prepare("SELECT id FROM scouting_location_states WHERE farm_id='farm-hardening'").get() as { id: string };
   const active = await repo.activeCase(location.id);
   assert.ok(active);
@@ -140,6 +131,7 @@ test('fixed-window freshness is versioned and calculated by runtime once configu
     policy_version: 'TEST-FRESH-60', freshness_mode: 'FIXED_WINDOW', field_check_freshness_minutes: 60,
     status: 'ACTIVE', created_at: '2026-09-16T10:00:00.000Z',
   });
+  await seedObservation();
   const location = sqlite.prepare("SELECT id FROM scouting_location_states WHERE farm_id='farm-hardening'").get() as { id: string };
   await recordScoutingFieldCheck(repo, {
     farmId: 'farm-hardening', locationStateId: location.id, memberId: 'worker-h',
@@ -167,6 +159,7 @@ test('observation rejects a frame from another farm or mismatched location scope
 });
 
 test('post-treatment and monitoring states are not treated as immediate attention work', async () => {
+  await seedObservation();
   const location = sqlite.prepare("SELECT id FROM scouting_location_states WHERE farm_id='farm-hardening'").get() as { id: string };
   await recordScoutingAction(repo, {
     farmId: 'farm-hardening', locationStateId: location.id, memberId: 'worker-h',
@@ -214,9 +207,7 @@ test('location history GET keeps original and correction evidence, projects actu
 });
 
 // Valid SQL FKs but deliberately inconsistent tenant ownership. Memory fixture only.
-let tenantLocations: { a: string; b: string } | null = null;
 async function tenantFixture() {
-  if (tenantLocations) return tenantLocations;
   const locations: Record<string, string> = {};
   for (const s of ['a', 'b']) {
     insert('farms', { id: `tenant-farm-${s}`, code: `TF-${s}`, name: 'SYNTHETIC', status: 'ACTIVE', created_at: stamp, updated_at: stamp });
@@ -231,7 +222,7 @@ async function tenantFixture() {
   for (const [id, farm, role] of [['tenant-worker-a', 'tenant-farm-a', 'WORKER'], ['tenant-owner-a', 'tenant-farm-a', 'OWNER'], ['tenant-admin-a', 'tenant-farm-a', 'ADMIN'], ['tenant-owner-b', 'tenant-farm-b', 'OWNER']]) {
     insert('farm_members', { id, farm_id: farm, login_id: id, identity_provider: 'SITES', identity_subject: id, role, status: 'ACTIVE', created_at: stamp, updated_at: stamp, joined_at: stamp });
   }
-  tenantLocations = { a: locations.a, b: locations.b }; return tenantLocations;
+  return { a: locations.a, b: locations.b };
 }
 const tenantFamilies = [
   { key: 'observations', table: 'scouting_observations', time: 'observed_at', values: () => ({ source_type: 'MANUAL', policy_input_json: '{"synthetic":"RAW"}' }) },
