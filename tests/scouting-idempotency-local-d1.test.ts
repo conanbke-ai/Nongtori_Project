@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createRequire } from 'node:module';
-import { realpathSync, mkdtempSync } from 'node:fs';
+import { realpathSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { scoutingIntentFixture } from './support/scouting-idempotency-fixture';
@@ -25,43 +25,58 @@ async function seedLocalBinding(db:D1Database,f:ReturnType<typeof scoutingIntent
     await db.prepare(`INSERT INTO ${o.name}(${keys.join(',')}) VALUES(${keys.map(()=>'?').join(',')})`).bind(...Object.values(row)).run();
   }
 }
-async function localHarness(){
+async function bindLocal(db:D1Database,f:ReturnType<typeof scoutingIntentFixture>){
+  await seedLocalBinding(db,f);
+  const env={...f.env,DB:db};
+  (globalThis as unknown as {nongtoriTestEnv:unknown}).nongtoriTestEnv=env;
+  const snapshot=async()=>{
+    const out:Record<string,unknown>={};
+    for(const table of ['scouting_field_checks','scouting_field_check_corrections','scouting_actions','scouting_cases',
+      'scouting_location_states','scouting_case_events','scouting_operation_receipts','scouting_operation_guards'])
+      out[table]=(await db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()).results;
+    return out;
+  };
+  const call=(kind:Kind,body:object,key:string,actor:'worker-a'|'owner-b'|null='worker-a')=>routes[kind](testIdentityProvider.requestAs(actor,`/api/synthetic-${kind}`,{
+    method:'POST',headers:{'content-type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)}));
+  return {db,env,call,snapshot};
+}
+
+async function withLocalHarness(run:(h:Awaited<ReturnType<typeof bindLocal>>)=>Promise<void>){
+  const errors:unknown[]=[];
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'nongtoriTestEnv');
+  const state=mkdtempSync(path.join(tmpdir(),'nongtori-intent-d1-'));
   let outbound=0;
-  const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response("SYNTHETIC")}}',
-    compatibilityDate:'2026-05-15',host:'127.0.0.1',port:0,cf:false,d1Databases:['SYNTHETIC_DB'],
-    d1Persist:mkdtempSync(path.join(tmpdir(),'nongtori-intent-d1-')),outboundService:()=>{outbound++;throw Error('OUTBOUND_DISABLED');}});
-  const f=scoutingIntentFixture();
+  let mf: InstanceType<typeof Miniflare> | undefined;
+  let fixture: ReturnType<typeof scoutingIntentFixture> | undefined;
   try{
+    mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response("SYNTHETIC")}}',
+      compatibilityDate:'2026-05-15',host:'127.0.0.1',port:0,cf:false,d1Databases:['SYNTHETIC_DB'],
+      d1Persist:state,outboundService:()=>{outbound++;throw Error('OUTBOUND_DISABLED');}});
+    // Copy only this fresh synthetic schema and rows.
+    const f=scoutingIntentFixture();
+    fixture=f;
     const db=await mf.getD1Database('SYNTHETIC_DB') as D1Database;
-    await seedLocalBinding(db,f);
-    const env={...f.env,DB:db};
-    (globalThis as unknown as {nongtoriTestEnv:unknown}).nongtoriTestEnv=env;
-    const snapshot=async()=>{
-      const out:Record<string,unknown>={};
-      for(const table of ['scouting_field_checks','scouting_field_check_corrections','scouting_actions','scouting_cases',
-        'scouting_location_states','scouting_case_events','scouting_operation_receipts','scouting_operation_guards'])
-        out[table]=(await db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()).results;
-      return out;
-    };
-    const call=(kind:Kind,body:object,key:string,actor:'worker-a'|'owner-b'|null='worker-a')=>routes[kind](testIdentityProvider.requestAs(actor,`/api/synthetic-${kind}`,{
-      method:'POST',headers:{'content-type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)}));
-    return {db,env,call,snapshot,async close(){f.sqlite.close();await mf.dispose();assert.equal(outbound,0);}};
-  }catch(error){f.sqlite.close();await mf.dispose();throw error;}
+    await run(await bindLocal(db,f));
+  }catch(error){errors.push(error);}
+
+  try {
+    if(previous) Object.defineProperty(globalThis,'nongtoriTestEnv',previous);
+    else assert.ok(Reflect.deleteProperty(globalThis,'nongtoriTestEnv'));
+  }catch(error){errors.push(error);}
+  try { fixture?.sqlite.close(); }catch(error){errors.push(error);}
+  // A rejected dispose leaves ownership uncertain, even if shutdown actually finished.
+  if(mf){
+    try {
+      await mf.dispose();
+      rmSync(state,{recursive:true,force:true});
+    }catch(error){errors.push(new Error('Local D1 cleanup failed: '+state,{cause:error}));}
+  }
+  try { assert.equal(outbound,0); }catch(error){errors.push(error);}
+  if(errors.length===1) throw errors[0];
+  if(errors.length>1) throw new AggregateError(errors,'Local D1 test and cleanup errors');
 }
 test('real keyed handler plan commits and rolls back through official local D1 binding.batch',async()=>{
-  let outbound=0;
-  const state=mkdtempSync(path.join(tmpdir(),'nongtori-intent-d1-'));
-  console.info('Synthetic local D1 state:',state);
-  const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response("SYNTHETIC")}}',
-    compatibilityDate:'2026-05-15',host:'127.0.0.1',port:0,cf:false,d1Databases:['SYNTHETIC_DB'],
-    d1Persist:state,outboundService:()=>{outbound++;throw Error('OUTBOUND_DISABLED');}});
-  const f=scoutingIntentFixture();
-  try {
-    const db=await mf.getD1Database('SYNTHETIC_DB') as D1Database;
-    // Copy ONLY this test's fresh synthetic schema/rows. No bootstrap or existing DB.
-    await seedLocalBinding(db,f);
-    const env={...f.env,DB:db};
-    (globalThis as unknown as {nongtoriTestEnv:unknown}).nongtoriTestEnv=env;
+  await withLocalHarness(async({db,env})=>{
     const body={farmId:'farm-a',locationStateId:'loc',evidenceCode:'NO_VISIBLE_EVIDENCE'};
     const request=(key:string)=>testIdentityProvider.requestAs('worker-a','/api/scouting-field-checks',{
       method:'POST',headers:{'content-type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)});
@@ -84,12 +99,10 @@ test('real keyed handler plan commits and rolls back through official local D1 b
     assert.equal(injectedBatches,1,'a pre-batch failure must not count as rollback proof');
     assert.equal(await n('scouting_field_checks'),1);assert.equal(await n('scouting_operation_receipts'),1);
     assert.deepEqual((await db.prepare('SELECT * FROM scouting_location_states').all()).results,before.results);
-    assert.equal(outbound,0);
-  }finally{f.sqlite.close();await mf.dispose();}
+  });
 });
 test('four real handlers on local D1 preserve lost-response replay, authorization and full-quota replay',async()=>{
-  const h=await localHarness();
-  try{
+  await withLocalHarness(async h=>{
     const key=crypto.randomUUID(),bodies:Partial<Record<Kind,object>>={},results:Partial<Record<Kind,unknown>>={};
     const check={farmId:'farm-a',locationStateId:'loc',evidenceCode:'NO_VISIBLE_EVIDENCE'};
     const checked=await h.call('CHECK',check,key);assert.equal(checked.status,201);
@@ -125,12 +138,11 @@ test('four real handlers on local D1 preserve lost-response replay, authorizatio
     await h.db.prepare("UPDATE farm_members SET status='INACTIVE' WHERE id='worker-a'").run();
     for(const kind of Object.keys(routes) as Kind[])assert.equal((await h.call(kind,bodies[kind]!,key)).status,403);
     assert.deepEqual(await h.snapshot(),before);
-  }finally{await h.close();}
+  });
 });
 test('correction/action/resolve domain and existing audit effects roll back on actual local batch failure',async()=>{
   for(const kind of ['CORRECTION','ACTION','RESOLVE'] as const){
-    const h=await localHarness();
-    try{
+    await withLocalHarness(async h=>{
       let body:object;
       if(kind==='CORRECTION'){
         const r=await h.call('CHECK',{farmId:'farm-a',locationStateId:'loc',evidenceCode:'NO_VISIBLE_EVIDENCE'},crypto.randomUUID());assert.equal(r.status,201);
@@ -143,6 +155,6 @@ test('correction/action/resolve domain and existing audit effects roll back on a
       }} as D1Database;
       assert.equal((await h.call(kind,body,crypto.randomUUID())).status,503);
       assert.equal(batches,1);assert.deepEqual(await h.snapshot(),before,`${kind} must roll back receipt, domain, projection and audit`);
-    }finally{await h.close();}
+    });
   }
 });
