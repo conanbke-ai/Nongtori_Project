@@ -9,8 +9,10 @@ let bootstraps = 0;
 Object.defineProperty(globalThis, 'memberIdentityBootstrap', { configurable: true, value: () => { bootstraps++; } });
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('/api/farmer-dashboard/route.ts')) {
+    if (context.parentURL?.endsWith('/farms/infrastructure/farmer-dashboard-repository.ts')) {
       if (specifier === '@/db') return { url: 'test:member-bootstrap', shortCircuit: true };
+    }
+    if (context.parentURL?.endsWith('/farms/application/farmer-dashboard-service.ts')) {
       if (specifier === '@/app/features/pests/application/pest-service') return { url: 'test:member-pests', shortCircuit: true };
     }
     return next(specifier, context);
@@ -23,7 +25,7 @@ registerHooks({
 });
 const { GET } = await import('../app/api/farmer-dashboard/route');
 
-function fixture() {
+function fixture(role: 'ADMIN' | 'OWNER' | 'WORKER' = 'WORKER') {
   let active = true, visible = true;
   const queries: string[] = [];
   const db = { prepare(sql: string) {
@@ -38,7 +40,7 @@ function fixture() {
       async first() {
         if (sql.includes('FROM farm_members') && sql.includes("status = 'ACTIVE'")) {
           assert.ok(sql.includes('WHERE farm_id = ?')); assert.equal(args[0], 'farm-a');
-          return active && isIdentity() ? { id: 'SYNTHETIC_DB_MEMBER_ID', farm_id: 'farm-a', login_id: 'different-login', identity_subject: 'worker-a', email: null, display_name: 'display-not-id', phone: null, preferred_language: 'ko', role: 'WORKER' } : null;
+          return active && isIdentity() ? { id: 'SYNTHETIC_DB_MEMBER_ID', farm_id: 'farm-a', login_id: 'different-login', identity_subject: 'worker-a', email: null, display_name: 'display-not-id', phone: null, preferred_language: 'ko', role } : null;
         }
         return { count: 0 };
       },
@@ -65,5 +67,20 @@ test('no selected farm, inaccessible requested farm and anonymous identity retur
     const body = await response.json() as { account: { memberId: unknown }; selectedFarm: unknown };
     assert.equal(body.account.memberId, null); assert.equal(body.selectedFarm, null);
     assert.equal(f.queries.some(sql => sql.includes('identity_subject IN')), false, 'no unscoped membership fallback');
+  }
+});
+
+test('dashboard only reads and exposes forecasts for members with revenue access', async () => {
+  for (const role of ['WORKER', 'OWNER', 'ADMIN'] as const) {
+    const { queries } = fixture(role);
+    const response = await GET(testIdentityProvider.requestAs('worker-a', '/api/farmer-dashboard'));
+    assert.equal(response.status, 200);
+    const body = await response.json() as Record<string, unknown>;
+    const allowed = role !== 'WORKER';
+    for (const [table, field] of [['revenue_forecasts', 'revenueForecasts'], ['forecast_jobs', 'forecastJobs']]) {
+      assert.equal(queries.some(sql => sql.includes('FROM ' + table)), allowed);
+      assert.equal(Object.hasOwn(body, field), allowed);
+      if (allowed) assert.deepEqual(body[field], []);
+    }
   }
 });
