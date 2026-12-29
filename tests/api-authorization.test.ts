@@ -1318,3 +1318,34 @@ test('farm structure GET nests only visible rows in display order and preserves 
     sqlite.exec('ROLLBACK TO structure_rows; RELEASE structure_rows');
   }
 });
+
+test('farm member list GET restricts active rows and management flags to the requested farm', async () => {
+  const url = 'https://nongtori.test/api/farm-members?farmId=%20farm-a%20';
+  for (const actor of [null, 'worker-a', 'owner-b'] as const) {
+    const response = await farmMembers.GET(authenticatedRequest(actor, url));
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { error: '사용자 정보를 관리할 권한이 없습니다.' });
+  }
+
+  sqlite.exec('SAVEPOINT member_list');
+  try {
+    insert('farm_members', {
+      id: 'inactive', login_id: 'inactive', farm_id: 'farm-a', identity_provider: 'SITES',
+      identity_subject: 'inactive', role: 'WORKER', status: 'INACTIVE',
+    });
+    sqlite.exec("UPDATE farm_members SET phone_verified_at='2026-01-01', notifications_enabled=1 WHERE id='worker-a'");
+    for (const actor of ['admin-a', 'owner-a'] as const) {
+      const response = await farmMembers.GET(authenticatedRequest(actor, url));
+      assert.equal(response.status, 200);
+      const { rows } = await response.json() as { rows: Array<Record<string, unknown>> };
+      assert.deepEqual(rows.map(row => row.id), ['admin-a', 'owner-a', 'worker-a']);
+      assert.deepEqual(rows.map(row => row.can_manage), [false, actor === 'admin-a', true]);
+      assert.deepEqual(rows.map(row => row.role_label), ['관리자', '사업주', '작업자']);
+      assert.equal(rows[2].phone_verified, true);
+      assert.equal(rows[2].notifications_enabled, true);
+      assert.ok(rows.every(row => row.farm_id === 'farm-a' && !('identity_subject' in row)));
+    }
+  } finally {
+    sqlite.exec('ROLLBACK TO member_list; RELEASE member_list');
+  }
+});
