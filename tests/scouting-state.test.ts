@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { isolatedTestDatabase } from './support/isolated-test-database';
 import { readFileSync, readdirSync } from 'node:fs';
 import { decideScoutingAlert } from '../app/features/pests/domain/scouting-policy';
 import { ScoutingRepository } from '../app/features/pests/infrastructure/scouting-repository';
@@ -10,35 +10,20 @@ import {
   recordScoutingFieldCheck,
 } from '../app/features/pests/application/scouting-service';
 
-const sqlite = new DatabaseSync(':memory:');
+const { sqlite, db } = isolatedTestDatabase();
 sqlite.exec('PRAGMA foreign_keys = ON');
 for (const file of readdirSync('drizzle').filter((name) => name.endsWith('.sql') && name < '0014').sort()) {
   sqlite.exec(readFileSync(`drizzle/${file}`, 'utf8'));
 }
-function prepare(sql: string) {
-  const statement = () => sqlite.prepare(sql);
-  let args: (string | number | null)[] = [];
-  return {
-    bind(...values: (string | number | null)[]) { args = values; return this; },
-    async all<T>() { return { results: statement().all(...args) as T[], success: true, meta: {} }; },
-    async first<T>() { return (statement().get(...args) as T | undefined) ?? null; },
-    async run() { const result = statement().run(...args); return { success: true, meta: { changes: Number(result.changes) } }; },
-  };
-}
-const db = { prepare, async batch(statements: ReturnType<typeof prepare>[]) {
-  sqlite.exec('BEGIN');
-  try { const results = []; for (const statement of statements) results.push(await statement.run()); sqlite.exec('COMMIT'); return results; }
-  catch (error) { sqlite.exec('ROLLBACK'); throw error; }
-} } as unknown as D1Database;
-(globalThis as unknown as { nongtoriTestEnv: unknown }).nongtoriTestEnv = {
-  DB: db,
-  FILES: { async put() {}, async delete() {} },
-};
 const { ensureSchema } = await import('../db');
 await ensureSchema();
 for (const file of readdirSync('drizzle').filter((name) => name.endsWith('.sql') && name >= '0014').sort()) {
   sqlite.exec(readFileSync(`drizzle/${file}`, 'utf8'));
 }
+
+// Keep the cached notification schema outside per-test rollbacks.
+const { ensureNotificationRuntime } = await import('../db/notification-runtime');
+await ensureNotificationRuntime();
 
 const repo = new ScoutingRepository(db);
 const t1 = '2026-09-01T09:00:00.000Z';
@@ -74,12 +59,16 @@ test('policy never turns no-visible-evidence into a negative diagnosis', () => {
   assert.equal(decision.nextState, 'WATCH');
 });
 
-test('C2-23-G lifecycle suppresses unchanged repeat and re-alerts only on new worsening evidence', async () => {
-  const first = await processScoutingObservation(repo, {
+function seedObservation() {
+  return processScoutingObservation(repo, {
     farmId: 'farm-c2', houseId: 'house-c2', bedId: 'bed-23', zoneId: 'zone-g',
     observedAt: t1, sourceType: 'FUSION', issueFamily: 'PEST', issueCode: 'SPIDER_MITE',
     leafTemp: 31.2, ambientTemp: 28.0, patternFingerprint: 'thermal-pattern-a', signals: baseSignals,
   });
+}
+
+test('C2-23-G lifecycle suppresses unchanged repeat and re-alerts only on new worsening evidence', async () => {
+  const first = await seedObservation();
   assert.equal(first.alertDecision, 'ISSUED');
   assert.equal(first.nextState, 'FIELD_CHECK_REQUIRED');
   assert.equal(first.notificationCount, 1);
@@ -122,6 +111,7 @@ test('C2-23-G lifecycle suppresses unchanged repeat and re-alerts only on new wo
 });
 
 test('direct mite evidence confirms; treatment enters post-treatment; rebound escalates', async () => {
+  await seedObservation();
   const location = sqlite.prepare("SELECT id FROM scouting_location_states WHERE farm_id = 'farm-c2' AND location_key = 'C2:23:G'").get() as { id: string };
   const confirmed = await recordScoutingFieldCheck(repo, {
     farmId: 'farm-c2', locationStateId: location.id, memberId: 'worker-1',
