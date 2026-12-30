@@ -89,6 +89,17 @@ def _export(args: argparse.Namespace, codebook: AuctionCodebook) -> dict:
     if target not in codebook.products:
         raise AuctionError("Target cultivar is absent from the standard-code reference")
     editions = load_editions(args.archive, codebook)
+    # A broad capture may have omitted target trades, so use the request scope.
+    for edition in editions:
+        query = edition.query
+        if len(edition.captures) > 1 and all(
+            selected is None or selected == requested
+            for selected, requested in zip((query.category, query.product, query.cultivar), target)
+        ):
+            raise AuctionError(
+                "CSV export withheld: a multi-page capture in the requested scope "
+                "has no confirmed common provider edition"
+            )
     withdrawals = _read_withdrawals(args.withdrawals) if args.withdrawals else ()
     history = reconcile_auction_editions(editions, withdrawals=withdrawals)
     product = f"{args.category}:{args.product}"
