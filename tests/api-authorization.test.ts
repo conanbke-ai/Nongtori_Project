@@ -2,7 +2,7 @@ import { checkReclamation } from './support/media-reclamation';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import {
   FIXED_TEST_IDENTITIES,
@@ -72,6 +72,15 @@ function mutationHandlers() {
 }
 
 const sqlite = new DatabaseSync(':memory:');
+const previousEnv = Object.getOwnPropertyDescriptor(globalThis, 'nongtoriTestEnv');
+after(() => {
+  try {
+    if (previousEnv) Object.defineProperty(globalThis, 'nongtoriTestEnv', previousEnv);
+    else assert.ok(Reflect.deleteProperty(globalThis, 'nongtoriTestEnv'));
+  } finally {
+    sqlite.close();
+  }
+});
 sqlite.exec('PRAGMA foreign_keys = ON');
 for (const file of readdirSync('drizzle').filter((name) => name.endsWith('.sql') && name < '0014').sort()) {
   sqlite.exec(readFileSync(`drizzle/${file}`, 'utf8'));
@@ -121,7 +130,9 @@ const testEnv = {
   SMS_ALERT_URL: 'https://sms.invalid.test',
   VENDOR_IMPORT_TOKEN: 'vendor-secret',
 };
-(globalThis as unknown as { nongtoriTestEnv: unknown }).nongtoriTestEnv = testEnv;
+Object.defineProperty(globalThis, 'nongtoriTestEnv', previousEnv?.configurable === false
+  ? { value: testEnv }
+  : { value: testEnv, configurable: true, enumerable: true, writable: true });
 
 const { ensureSchema } = await import('../db');
 await ensureSchema();
@@ -1316,5 +1327,46 @@ test('farm structure GET nests only visible rows in display order and preserves 
     assert.deepEqual(await (await GET(new Request(url))).json(), { farms: [], setupRequired: true });
   } finally {
     sqlite.exec('ROLLBACK TO structure_rows; RELEASE structure_rows');
+  }
+});
+
+test('farm member list GET restricts active rows and management flags to the requested farm', async () => {
+  const farmId = 'member-list';
+  const url = `https://nongtori.test/api/farm-members?farmId=%20${farmId}%20`;
+  sqlite.exec('SAVEPOINT member_list');
+  try {
+    insert('farms', { id: farmId, code: farmId, name: farmId, status: 'ACTIVE' });
+    for (const subject of ['admin-a', 'owner-a', 'worker-a'] as const) {
+      const { role, displayName } = FIXED_TEST_IDENTITIES[subject];
+      insert('farm_members', {
+        id: `list-${subject}`, login_id: `list-${subject}`, farm_id: farmId,
+        identity_provider: 'SITES', identity_subject: `${farmId}:${subject}`,
+        display_name: displayName, role, status: 'ACTIVE',
+        phone_verified_at: role === 'WORKER' ? stamp : null,
+        notifications_enabled: role === 'WORKER' ? 1 : 0,
+      });
+    }
+    insert('farm_members', {
+      id: 'list-inactive', login_id: 'list-inactive', farm_id: farmId, identity_provider: 'SITES',
+      identity_subject: 'list-inactive', role: 'WORKER', status: 'INACTIVE',
+    });
+    for (const actor of [null, 'worker-a', 'owner-b'] as const) {
+      const response = await farmMembers.GET(authenticatedRequest(actor, url));
+      assert.equal(response.status, 403);
+      assert.deepEqual(await response.json(), { error: '사용자 정보를 관리할 권한이 없습니다.' });
+    }
+    for (const actor of ['admin-a', 'owner-a'] as const) {
+      const response = await farmMembers.GET(authenticatedRequest(actor, url));
+      assert.equal(response.status, 200);
+      const { rows } = await response.json() as { rows: Array<Record<string, unknown>> };
+      assert.deepEqual(rows.map(row => row.id), ['list-admin-a', 'list-owner-a', 'list-worker-a']);
+      assert.deepEqual(rows.map(row => row.can_manage), [false, actor === 'admin-a', true]);
+      assert.deepEqual(rows.map(row => row.role_label), ['관리자', '사업주', '작업자']);
+      assert.equal(rows[2].phone_verified, true);
+      assert.equal(rows[2].notifications_enabled, true);
+      assert.ok(rows.every(row => row.farm_id === farmId && !('identity_subject' in row)));
+    }
+  } finally {
+    sqlite.exec('ROLLBACK TO member_list; RELEASE member_list');
   }
 });

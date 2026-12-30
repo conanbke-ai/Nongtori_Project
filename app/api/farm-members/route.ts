@@ -3,24 +3,11 @@ import { NextResponse } from 'next/server';
 import { ensureSchema } from '@/db';
 import { getFarmMember, type FarmMember } from '@/app/lib/farm-auth';
 import { normalizeFarmRole, roleLabel, type FarmRole } from '@/app/lib/farm-permissions';
+import type { FarmMemberRow as MemberRow } from '@/app/features/farms/application/farm-member-list-repository-port';
+import { loadFarmMemberList } from '@/app/features/farms/application/farm-member-list-service';
+import { farmMemberListRepository } from '@/app/features/farms/infrastructure/farm-member-list-repository';
 
 export const runtime = 'edge';
-
-type MemberRow = {
-  id: string;
-  farm_id: string;
-  email: string | null;
-  display_name: string | null;
-  phone: string | null;
-  phone_verified_at: string | null;
-  notifications_enabled: number;
-  preferred_language: string;
-  role: string;
-  status: string;
-  approved_at: string | null;
-  created_at: string;
-  updated_at: string;
-};
 
 function value(value: unknown, max: number) {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -63,17 +50,15 @@ function auditStatement(
 }
 
 export async function GET(request: Request) {
-  await ensureSchema();
-  const farmId = new URL(request.url).searchParams.get('farmId')?.trim() ?? '';
-  const actor = await actorFor(request, farmId);
-  if (!actor) return NextResponse.json({ error: '사용자 정보를 관리할 권한이 없습니다.' }, { status: 403 });
-  const rows = await env.DB.prepare(`SELECT id, farm_id, email, display_name, phone, phone_verified_at,
-      notifications_enabled, preferred_language, role, status, approved_at, created_at, updated_at
-    FROM farm_members WHERE farm_id = ? AND status = 'ACTIVE'
-    ORDER BY CASE role WHEN 'ADMIN' THEN 1 WHEN 'OWNER' THEN 2 ELSE 3 END,
-      COALESCE(display_name, email), created_at`).bind(farmId).all<MemberRow>();
+  const result = await loadFarmMemberList(farmMemberListRepository, () => {
+    const farmId = new URL(request.url).searchParams.get('farmId')?.trim() ?? '';
+    return actorFor(request, farmId);
+  });
+  if (!result) return NextResponse.json({ error: '사용자 정보를 관리할 권한이 없습니다.' }, { status: 403 });
+
+  const { actor, members } = result;
   return NextResponse.json({
-    rows: rows.results.map((row) => ({
+    rows: members.map((row) => ({
       ...row,
       role: normalizeFarmRole(row.role),
       role_label: roleLabel(normalizeFarmRole(row.role)),
